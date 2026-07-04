@@ -10,6 +10,7 @@ const personalWishFallbackMigration = readFileSync(
   'utf8',
 );
 const rosterWishesPage = readFileSync('src/pages/RosterWishes.tsx', 'utf8');
+const memberWishesPage = readFileSync('src/pages/MemberWishes.tsx', 'utf8');
 const supabaseTypes = readFileSync('src/integrations/supabase/types.ts', 'utf8');
 
 describe('roster access robustness', () => {
@@ -37,12 +38,12 @@ describe('roster access robustness', () => {
     expect(rosterWishesPage).toContain("searchParams.get('edit') === 'my-wishes'");
     expect(rosterWishesPage).toContain('requestedRosterById && requestedRosterById.hasAccess');
     expect(rosterWishesPage).toContain("next.delete('edit')");
-    expect(rosterWishesPage).toContain("event: 'stale_personal_edit_roster_fallback'");
+    expect(rosterWishesPage).not.toContain("event: 'stale_personal_edit_roster_fallback'");
   });
 
   it('shows a no-access state when no roster is accessible', () => {
     expect(rosterWishesPage).toContain('if (!defaultRoster)');
-    expect(rosterWishesPage).toContain("event: 'personal_edit_no_accessible_roster'");
+    expect(rosterWishesPage).not.toContain("event: 'personal_edit_no_accessible_roster'");
     expect(rosterWishesPage).toContain('selectedRoster && !selectedRoster.hasAccess');
   });
 
@@ -50,8 +51,15 @@ describe('roster access robustness', () => {
     expect(rosterWishesPage).toContain('const personalEditMissingMember = hasPersonalEditIntent');
     expect(rosterWishesPage).toContain('&& !canManageWishes');
     expect(rosterWishesPage).toContain('t.rosters.accessUpdatingTitle');
-    expect(rosterWishesPage).toContain("event: 'personal_edit_missing_current_member'");
+    expect(rosterWishesPage).not.toContain("event: 'personal_edit_missing_current_member'");
     expect(rosterWishesPage).toContain("event: 'personal_edit_retry_failed'");
+  });
+
+  it('keeps expected roster blocks out of automatic client error reports', () => {
+    expect(rosterWishesPage).not.toContain('reportRosterWishClientError(t.rosters.accessUpdatingTitle');
+    expect(rosterWishesPage).not.toContain("event: 'start_editing_no_roster_access'");
+    expect(rosterWishesPage).toContain("variant: 'warning'");
+    expect(memberWishesPage).toContain("toast.warning(getErrorMessage(error))");
   });
 
   it('allows cache-backed self-service wish saves when guild_members is late', () => {

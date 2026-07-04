@@ -37,6 +37,7 @@ import { isSeasonSchemaUnavailable, type SeasonSupportMode } from '@/lib/seasonS
 import type { GuildSeason } from '@/types/seasons';
 import { interpolateMessage } from '@/i18n/format';
 import { resolveWishLockState } from '@/lib/wishLock';
+import { getRosterSelectionErrorKind } from '@/lib/rosterSelectionErrors';
 
 interface WishChoice {
   choice_index: number;
@@ -565,7 +566,11 @@ const MemberWishes = () => {
       setRefreshNonce((value) => value + 1);
     } catch (error: unknown) {
       setMember((prev) => (prev ? { ...prev, rosterDecision: previous } : prev));
-      toast.error(getErrorMessage(error));
+      if (getRosterSelectionErrorKind(error) === 'generic') {
+        toast.error(getErrorMessage(error));
+      } else {
+        toast.warning(getErrorMessage(error));
+      }
     } finally {
       setUpdatingRosterDecision(false);
     }
@@ -601,7 +606,7 @@ const MemberWishes = () => {
     if (!guild || !memberId || !user) return;
     const rosterId = searchParams.get('rosterId');
     if (!rosterId) {
-      toast.error(t.wishes.noRosterSelected);
+      toast.warning(t.wishes.noRosterSelected);
       return;
     }
     const isSelfEdit = user.id === memberId;
@@ -609,7 +614,7 @@ const MemberWishes = () => {
     const canEditAsManager = canManageWishes && (!isSelfEdit || canEditArchivedSeasonAsManager);
     if (!isSelfEdit && !canEditAsManager) return;
     if (isSelfEdit && seasonSupportMode === 'enabled' && (!selectedSeasonId || selectedSeason?.state !== 'active') && !canEditArchivedSeasonAsManager) {
-      toast.error(selectedSeason?.state === 'draft' ? t.seasons.draftHint : t.seasons.archivedHint);
+      toast.warning(selectedSeason?.state === 'draft' ? t.seasons.draftHint : t.seasons.archivedHint);
       return;
     }
 
@@ -619,14 +624,14 @@ const MemberWishes = () => {
       memberLocked: memberWishesLocked,
     });
     if (!canEditAsManager && lockState.isLocked) {
-      toast.error(lockState.reason === 'member' ? t.wishes.lockedMemberDesc : t.wishes.lockedRosterDesc);
+      toast.warning(lockState.reason === 'member' ? t.wishes.lockedMemberDesc : t.wishes.lockedRosterDesc);
       return;
     }
 
     const invalidWish = editWishes.find((wish) => wish.classId && wish.specIds.length === 0);
     if (invalidWish) {
       const cls = getClassById(invalidWish.classId);
-      toast.error(interpolateMessage(t.wishes.specRequiredDesc, {
+      toast.warning(interpolateMessage(t.wishes.specRequiredDesc, {
         class: cls ? getLocalizedClassName(cls.id, language) : '',
       }));
       return;

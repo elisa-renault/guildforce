@@ -40,7 +40,7 @@ import { resolveSpecOrder } from '@/lib/wishOrder';
 import { isWishEditingLocked, resolveWishLockState } from '@/lib/wishLock';
 import { isSeasonFilteringEnabled, isSeasonSchemaUnavailable, type SeasonSupportMode } from '@/lib/seasonSupport';
 import { getSelectedValidatedMembers } from '@/lib/selectedValidatedMembers';
-import { getRosterSelectionErrorMessage } from '@/lib/rosterSelectionErrors';
+import { getRosterSelectionErrorKind, getRosterSelectionErrorMessage } from '@/lib/rosterSelectionErrors';
 import { toneCalloutClass, toneTextClass } from '@/lib/design-tokens';
 import { cn } from '@/lib/utils';
 import { resolveCurrentWowSeasonName } from '@/lib/wowSeasonName';
@@ -272,6 +272,15 @@ const RosterWishes = () => {
       description,
       metadata: getRosterWishFailureMetadata(metadata),
     });
+  };
+  const showRosterSelectionFailureToast = (error: unknown) => {
+    const message = getRosterSelectionErrorMessage(error, language, getErrorMessage(error));
+    if (getRosterSelectionErrorKind(error) === 'generic') {
+      toast({ title: t.errors.generic, description: message, variant: 'destructive' });
+      return;
+    }
+
+    toast({ title: message, variant: 'warning' });
   };
 
   // Roster state
@@ -580,12 +589,6 @@ const RosterWishes = () => {
         next.set('rosterId', defaultRoster.id);
         if (hasPersonalEditIntent && requestedRosterId && requestedRosterId !== defaultRoster.id) {
           next.delete('edit');
-          reportRosterWishClientError(t.rosters.noAccess, null, {
-            event: 'stale_personal_edit_roster_fallback',
-            staleRosterId: requestedRosterId,
-            fallbackRosterId: defaultRoster.id,
-            hasAccess: false,
-          });
         }
         if (selectedRosterId !== defaultRoster.id) {
           setSelectedRosterId(defaultRoster.id);
@@ -606,11 +609,6 @@ const RosterWishes = () => {
           if (next.toString() !== searchParams.toString()) {
             setSearchParams(next, { replace: true });
           }
-          reportRosterWishClientError(t.rosters.noAccess, null, {
-            event: 'personal_edit_no_accessible_roster',
-            staleRosterId: requestedRosterId,
-            hasAccess: false,
-          });
         }
         setWishesLoading(false);
       }
@@ -1425,7 +1423,7 @@ const RosterWishes = () => {
 
   const startEditing = useCallback((member: MemberWish) => {
     if (!isSelectedSeasonActive && !canEditArchivedSeasonAsManager) {
-      toast({ title: t.seasons.archived, description: selectedSeason?.state === 'draft' ? t.seasons.draftHint : t.seasons.archivedHint, variant: 'destructive' });
+      toast({ title: t.seasons.archived, description: selectedSeason?.state === 'draft' ? t.seasons.draftHint : t.seasons.archivedHint, variant: 'warning' });
       return;
     }
     const canEditOwn = member.id === user?.id;
@@ -1435,11 +1433,7 @@ const RosterWishes = () => {
     // Check if user has access to this roster
     const currentRoster = rosters.find(r => r.id === selectedRosterId);
     if (!currentRoster?.hasAccess) {
-      reportRosterWishClientError(t.rosters.noAccess, null, {
-        event: 'start_editing_no_roster_access',
-        memberId: member.id,
-      });
-      toast({ title: t.rosters.noAccess, variant: 'destructive' });
+      toast({ title: t.rosters.noAccess, variant: 'warning' });
       return;
     }
 
@@ -1453,7 +1447,7 @@ const RosterWishes = () => {
         toast({
           title: t.wishes.lockedTitle,
           description: lockState.reason === 'member' ? t.wishes.lockedMemberDesc : t.wishes.lockedRosterDesc,
-          variant: 'destructive',
+          variant: 'warning',
         });
         return;
       }
@@ -1755,11 +1749,7 @@ const RosterWishes = () => {
             : m
         )
       );
-      toast({
-        title: t.errors.generic,
-        description: getRosterSelectionErrorMessage(error, language, getErrorMessage(error)),
-        variant: 'destructive',
-      });
+      showRosterSelectionFailureToast(error);
     } finally {
       setUpdatingSelectionMemberId(null);
     }
@@ -1852,7 +1842,7 @@ const RosterWishes = () => {
       toast({
         title: t.wishes.lockedTitle,
         description: lockState.reason === 'member' ? t.wishes.lockedMemberDesc : t.wishes.lockedRosterDesc,
-        variant: 'destructive',
+        variant: 'warning',
       });
       return;
     }
@@ -1866,7 +1856,7 @@ const RosterWishes = () => {
         description: interpolateMessage(t.wishes.specRequiredDesc, {
           class: cls ? getLocalizedClassName(cls.id, language) : '',
         }),
-        variant: "destructive"
+        variant: "warning"
       });
       return;
     }
@@ -2240,12 +2230,6 @@ const RosterWishes = () => {
     && !canManageWishes
     && !isAdminReadOnly
     && !currentMember;
-  useEffect(() => {
-    if (!personalEditMissingMember) return;
-    reportRosterWishClientError(t.rosters.accessUpdatingTitle, t.rosters.accessUpdatingMessage, {
-      event: 'personal_edit_missing_current_member',
-    });
-  }, [personalEditMissingMember]);
 
   if (loading) {
     return (

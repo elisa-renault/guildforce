@@ -1,7 +1,7 @@
 import * as React from "react";
 import { toast as sonnerToast } from "@/components/ui/sonner";
 
-type ToastVariant = "default" | "destructive";
+type ToastVariant = "default" | "destructive" | "warning";
 
 type ToastInput = {
   title?: React.ReactNode;
@@ -31,9 +31,13 @@ function emitToast(input: ToastInput): ToastHandle {
       ? sonnerToast.error(title || description || "Error", {
           description: title && description ? description : undefined,
         })
-      : sonnerToast(title || description || "Saved", {
-          description: title && description ? description : undefined,
-        });
+      : variant === "warning"
+        ? sonnerToast.warning(title || description || "Warning", {
+            description: title && description ? description : undefined,
+          })
+        : sonnerToast(title || description || "Saved", {
+            description: title && description ? description : undefined,
+          });
 
   return {
     id,
