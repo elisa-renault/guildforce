@@ -1,4 +1,4 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -20,7 +20,7 @@ function csvCell(value: unknown): string {
   return s;
 }
 
-async function isAdminUser(supabaseAdmin: any, userId: string): Promise<boolean> {
+async function isAdminUser(supabaseAdmin: SupabaseClient, userId: string): Promise<boolean> {
   const { data, error } = await supabaseAdmin
     .from('user_roles')
     .select('role')
