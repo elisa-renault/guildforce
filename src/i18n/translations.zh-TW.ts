@@ -1226,6 +1226,7 @@ export const translationsZhTw: Translations = createLocaleTranslations(translati
   },
   guildNav: {
     dashboard: 'dashboard',
+    overview: '總覽',
     myWishes: '我的心願',
     polls: '投票',
     settings: '設定',
@@ -1237,6 +1238,7 @@ export const translationsZhTw: Translations = createLocaleTranslations(translati
     atlas: 'Atlas',
     quickAccess: '快速存取',
     wishesTable: '心願表格',
+    members: '成員',
     expandNavigation: '展開導覽',
     collapseNavigation: '收合導覽',
     collapseNavigationShort: '收合',

@@ -1275,6 +1275,7 @@ export const translationsPtBr: Translations = createLocaleTranslations(translati
   },
   guildNav: {
     dashboard: 'Dashboard',
+    overview: 'Visão geral',
     myWishes: 'Meus desejos',
     polls: 'Enquetes',
     settings: 'Configurações',
@@ -1286,6 +1287,7 @@ export const translationsPtBr: Translations = createLocaleTranslations(translati
     atlas: 'Atlas',
     quickAccess: 'Acesso rápido',
     wishesTable: 'Tabela de desejos',
+    members: 'Membros',
     expandNavigation: 'Expandir navegação',
     collapseNavigation: 'Recolher navegação',
     collapseNavigationShort: 'Recolher',

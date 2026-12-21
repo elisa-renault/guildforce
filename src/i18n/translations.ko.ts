@@ -1170,6 +1170,7 @@ export const translationsKo: Translations = createLocaleTranslations(translation
   },
   guildNav: {
     dashboard: 'dashboard',
+    overview: '개요',
     myWishes: '내 희망',
     polls: '투표',
     settings: '설정',
@@ -1181,6 +1182,7 @@ export const translationsKo: Translations = createLocaleTranslations(translation
     atlas: 'Atlas',
     quickAccess: '빠른 접근',
     wishesTable: '희망 표',
+    members: '멤버',
     expandNavigation: '내비게이션 펼치기',
     collapseNavigation: '내비게이션 접기',
     collapseNavigationShort: '접기',

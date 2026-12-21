@@ -1,14 +1,6 @@
 // Internationalization translations
 import type { Language } from './config';
-import type { translationsDe } from './translations.de';
 import { translationsEn } from './translations.en';
-import type { translationsEs } from './translations.es';
-import type { translationsFr } from './translations.fr';
-import type { translationsIt } from './translations.it';
-import type { translationsKo } from './translations.ko';
-import type { translationsPtBr } from './translations.pt-BR';
-import type { translationsRu } from './translations.ru';
-import type { translationsZhTw } from './translations.zh-TW';
 export type { Language } from './config';
 
 export interface PluralLabel {
@@ -613,6 +605,7 @@ export interface Translations {
       no: string;
       history: string;
       historyEmpty: string;
+      syncDeltaSummary: string;
       historyEvent: {
         snapshot: string;
         materialized: string;
@@ -689,10 +682,14 @@ export interface Translations {
     allRoles: string;
     allClasses: string;
     tank: string;
+    tankPlural: string;
     healer: string;
+    healerPlural: string;
     dps: string;
     melee: string;
+    meleePlural: string;
     ranged: string;
+    rangedPlural: string;
     player: string;
     discord: string;
     firstChoice: string;
@@ -730,6 +727,7 @@ export interface Translations {
       choice1: string;
       choice2: string;
       choice3: string;
+      columnSelector: string;
       sortLabel: string;
       sortAscending: string;
       sortDescending: string;
@@ -850,7 +848,12 @@ export interface Translations {
     rangeBalance: string;
     roleBalance: string;
     classes: string;
+    classSingular: string;
     classesRepresented: string;
+    rosterMembers: string;
+    selectAllMembers: string;
+    deselectAllMembers: string;
+    noRosterMembersSelected: string;
     requestedSpecializations: string;
     tokenRiskLevels: {
       none: string;
@@ -1293,6 +1296,7 @@ export interface Translations {
   // Guild Navigation
   guildNav: {
     dashboard: string;
+    overview: string;
     myWishes: string;
     polls: string;
     settings: string;
@@ -1304,6 +1308,7 @@ export interface Translations {
     atlas: string;
     quickAccess: string;
     wishesTable: string;
+    members: string;
     expandNavigation: string;
     collapseNavigation: string;
     collapseNavigationShort: string;
@@ -1567,53 +1572,17 @@ export interface Translations {
   auto: Record<string, string>;
 }
 
-type TranslationModule =
-  | { translationsEn: typeof translationsEn }
-  | { translationsFr: typeof translationsFr }
-  | { translationsDe: typeof translationsDe }
-  | { translationsEs: typeof translationsEs }
-  | { translationsPtBr: typeof translationsPtBr }
-  | { translationsIt: typeof translationsIt }
-  | { translationsRu: typeof translationsRu }
-  | { translationsZhTw: typeof translationsZhTw }
-  | { translationsKo: typeof translationsKo };
-
 const TRANSLATION_LOADERS: Record<Language, () => Promise<Translations>> = {
   en: async () => translationsEn,
-  fr: async () => {
-    const mod = (await import('./translations.fr')) as TranslationModule;
-    return mod.translationsFr;
-  },
-  de: async () => {
-    const mod = (await import('./translations.de')) as TranslationModule;
-    return mod.translationsDe;
-  },
-  es: async () => {
-    const mod = (await import('./translations.es')) as TranslationModule;
-    return mod.translationsEs;
-  },
-  'pt-BR': async () => {
-    const mod = (await import('./translations.pt-BR')) as TranslationModule;
-    return mod.translationsPtBr;
-  },
-  it: async () => {
-    const mod = (await import('./translations.it')) as TranslationModule;
-    return mod.translationsIt;
-  },
-  ru: async () => {
-    const mod = (await import('./translations.ru')) as TranslationModule;
-    return mod.translationsRu;
-  },
-  'zh-TW': async () => {
-    const mod = (await import('./translations.zh-TW')) as TranslationModule;
-    return mod.translationsZhTw;
-  },
-  ko: async () => {
-    const mod = (await import('./translations.ko')) as TranslationModule;
-    return mod.translationsKo;
-  },
+  fr: async () => (await import('./translations.fr')).translationsFr,
+  de: async () => (await import('./translations.de')).translationsDe,
+  es: async () => (await import('./translations.es')).translationsEs,
+  'pt-BR': async () => (await import('./translations.pt-BR')).translationsPtBr,
+  it: async () => (await import('./translations.it')).translationsIt,
+  ru: async () => (await import('./translations.ru')).translationsRu,
+  'zh-TW': async () => (await import('./translations.zh-TW')).translationsZhTw,
+  ko: async () => (await import('./translations.ko')).translationsKo,
 };
-
 
 export const loadTranslations = async (language: Language): Promise<Translations> => {
   return TRANSLATION_LOADERS[language]?.() ?? TRANSLATION_LOADERS.en();

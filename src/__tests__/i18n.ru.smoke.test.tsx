@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Translations } from '@/i18n/translations';
-
 import { listSemanticKeys, resolveSemanticMessage } from '@/i18n/semantic';
 import { loadTranslations } from '@/i18n/translations';
 
@@ -22,7 +20,7 @@ describe('RU i18n smoke', () => {
     expect(ru.battlenet.connect).toBe('Подключить аккаунт Battle.net');
     expect(ru.battlenet.resyncSuccess).toBe('Персонажи синхронизированы');
     expect(ru.battlenet.errorTokenExpired).toBe('Сессия Battle.net истекла. Требуется переподключение аккаунта.');
-    expect(ru.home.subtitle).toBe('Планирование состава рейда к следующему дополнению');
+    expect(ru.home.subtitle).toBe('Планирование состава рейда к следующему сезону');
     expect(ru.home.features.collect.title).toBe('Сбор пожеланий');
     expect(ru.home.features.export.description).toBe('Экспортируй CSV для таблиц и дополнительной аналитики.');
     expect(ru.dashboard.externalMember.addButton).toBe('Добавить внешнего');
@@ -39,10 +37,10 @@ describe('RU i18n smoke', () => {
     expect(ru.cookies.manageCookies).toBe('Управление cookie');
   });
 
-  it('resolves RU semantic copy without EN fallback on core release keys', () => {
+  it('resolves RU semantic copy without EN fallback on core release keys', async () => {
     const releasePrefixes = ['admin.', 'markdown.', 'polls.', 'guild.', 'settings.', 'ui.', 'globalnav.', 'activity.'];
     const keys = listSemanticKeys().filter((key) => releasePrefixes.some((prefix) => key.startsWith(prefix)));
-    const translations = { auto: {} } as unknown as Translations;
+    const translations = { ...await loadTranslations('ru'), auto: {} };
     const requiredRu = new Set([
       'admin.user_manager.toast.role_removed',
       'admin.user_manager.toast.role_assigned',
@@ -55,6 +53,8 @@ describe('RU i18n smoke', () => {
       'dashboard.roster_analytics.wish_range',
       'dashboard.roster_filters.clear_all',
       'admin.sidebar.section.users',
+      'admin.sidebar.section.client_errors',
+      'admin.client_errors.title',
       'ui.breadcrumb.aria_label',
       'globalnav.menu.label',
       'activity.log.title',
