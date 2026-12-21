@@ -13,12 +13,11 @@ import type {
   PollResultsAccessConfig,
   PollResultsAccessRule,
   PollResultsVisibilityLevel,
-  QuestionCondition,
   ResponseValue,
-  ScaleConfig,
 } from '@/types/poll';
 import { resolveSemanticMessage } from '@/i18n/semantic';
 import { canListPoll } from '@/lib/pollAccess';
+import { readPollQuestion, readPollResponses } from '@/lib/pollRows';
 
 export const useGuildPolls = (guildId: string | undefined) => {
   const { user } = useAuth();
@@ -182,14 +181,11 @@ export const usePoll = (pollId: string | undefined) => {
       if (responsesError) throw responsesError;
 
       // Map responses to questions
+      const responses = readPollResponses(myResponses || []);
       const questionsWithResponses = questions?.map(q => ({
-        ...q,
-        options: q.options as string[],
-        scale_config: q.scale_config as ScaleConfig | null,
-        condition: q.condition as QuestionCondition | null,
-        allow_other: q.allow_other ?? false,
-        my_response: myResponses?.find(r => r.question_id === q.id) as GuildPollResponse | undefined,
-      })) as GuildPollQuestion[];
+        ...readPollQuestion(q),
+        my_response: responses.find(r => r.question_id === q.id),
+      }));
 
       setPoll({
         ...pollData,
@@ -285,19 +281,15 @@ export const usePollResults = (pollId: string | undefined) => {
           .in('question_id', visibleQuestions.map((question) => question.id));
 
         if (allResponsesError) throw allResponsesError;
-        allResponses = fetchedResponses || [];
+        allResponses = readPollResponses(fetchedResponses || []);
       }
 
       // Map responses to questions
-      const questionsWithResponses = visibleQuestions.map(q => ({
-        ...q,
-        options: q.options as string[],
-        scale_config: q.scale_config as ScaleConfig | null,
-        condition: q.condition as QuestionCondition | null,
-        allow_other: q.allow_other ?? false,
-        responses: allResponses.filter(r => r.question_id === q.id) as GuildPollResponse[],
+      const questionsWithResponses = visibleQuestions.map<GuildPollQuestion>(q => ({
+        ...readPollQuestion(q),
+        responses: allResponses.filter(r => r.question_id === q.id),
         effective_visibility: visibilityByQuestion.get(q.id) || 'none',
-      })) as GuildPollQuestion[];
+      }));
 
       // Count unique respondents
       const uniqueRespondents = new Set(allResponses.map(r => r.user_id) || []);

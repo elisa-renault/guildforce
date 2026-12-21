@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GuildPoll } from '@/types/poll';
 
-import { PollResults } from '@/components/polls';
+import { PollResults, PollResultsSurface } from '@/components/polls';
 import { translationsEn } from '@/i18n/translations.en';
 
 vi.mock('@/contexts/LanguageContext', () => ({
@@ -361,10 +361,15 @@ describe('PollResults', () => {
     const onGenerateAiSummaries = vi.fn();
 
     render(
-      <PollResults
+      <PollResultsSurface
         poll={buildPoll()}
-        variant="full"
+        userCanViewResults
+        hasResponded
+        onBack={vi.fn()}
+        onReviewMyResponses={vi.fn()}
+        canUseCohortFilters
         canGenerateAiSummaries
+        aiSummaryActionLabel={translationsEn.polls.resultsUi.aiSummary.regenerate}
         onGenerateAiSummaries={onGenerateAiSummaries}
         aiSummaries={[
           {
@@ -391,18 +396,35 @@ describe('PollResults', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show AI details' }));
     expect(screen.getByText('Top recurring themes')).toBeInTheDocument();
     expect(screen.getByText('Planning clarity')).toBeInTheDocument();
-    expect(screen.getByText('Raw comments')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Regenerate AI summaries' })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Regenerate AI summaries' }));
+    expect(screen.getByText('AI summary')).toAppearBefore(screen.getByText('Raw comments'));
+    const regenerate = screen.getByRole('button', { name: 'Regenerate AI summaries' });
+    expect(regenerate).toBeEnabled();
+    expect(onGenerateAiSummaries).not.toHaveBeenCalled();
+    fireEvent.click(regenerate);
 
     expect(onGenerateAiSummaries).toHaveBeenCalledTimes(1);
   });
 
   it('does not show the GM AI CTA to regular readers when no summary exists', () => {
-    render(<PollResults poll={buildPoll()} variant="full" aiSummaries={[]} />);
+    const onGenerateAiSummaries = vi.fn();
+    render(
+      <PollResultsSurface
+        poll={buildPoll()}
+        userCanViewResults
+        hasResponded
+        onBack={vi.fn()}
+        onReviewMyResponses={vi.fn()}
+        canUseCohortFilters={false}
+        canGenerateAiSummaries={false}
+        aiSummaryActionLabel={translationsEn.polls.resultsUi.aiSummary.generate}
+        onGenerateAiSummaries={onGenerateAiSummaries}
+        aiSummaries={[]}
+      />,
+    );
 
+    expect(screen.getByText('Raw comments')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Generate AI summaries' })).not.toBeInTheDocument();
     expect(screen.queryByText('No AI summary has been generated for this question yet.')).not.toBeInTheDocument();
+    expect(onGenerateAiSummaries).not.toHaveBeenCalled();
   });
 });

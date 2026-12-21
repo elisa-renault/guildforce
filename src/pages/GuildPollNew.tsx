@@ -2,7 +2,7 @@ import { Loader2 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
-import type { PollFormData, SectionFormData, QuestionFormData } from '@/types/poll';
+import type { GuildPollQuestion, PollFormData, SectionFormData, QuestionFormData } from '@/types/poll';
 
 import { CosmicBackground } from '@/components/CosmicBackground';
 import { GuildWorkspaceShell } from '@/components/guild';
@@ -16,6 +16,7 @@ import { useGuildRankLabels } from '@/hooks/useGuildRankLabels';
 import { resolveSemanticMessage } from '@/i18n/semantic';
 import { supabase } from '@/integrations/supabase/client';
 import { findGuildByRouteSlugs } from '@/lib/findGuildByRouteSlugs';
+import { readPollQuestion } from '@/lib/pollRows';
 import {
   hasPollStructureChanges,
   shouldResetResponsesForFullPollEdit,
@@ -40,20 +41,6 @@ interface PollSectionRow {
   display_order: number | null;
 }
 
-interface PollQuestionRow {
-  id: string;
-  section_id: string | null;
-  question_text: string | null;
-  question_type: QuestionFormData['question_type'];
-  analysis_intent: QuestionFormData['analysis_intent'];
-  is_required: boolean | null;
-  options: string[] | null;
-  scale_config: QuestionFormData['scale_config'];
-  allow_other: boolean | null;
-  condition: QuestionFormData['condition'];
-  display_order: number | null;
-}
-
 interface ExistingPollData {
   id: string;
   status: string | null;
@@ -64,7 +51,7 @@ interface ExistingPollData {
   roster_id: string | null;
   ends_at: string | null;
   sections?: PollSectionRow[];
-  questions?: PollQuestionRow[];
+  questions?: GuildPollQuestion[];
 }
 
 const GuildPollNew = () => {
@@ -229,7 +216,7 @@ const GuildPollNew = () => {
           if (pollError) throw pollError;
 
           if (!cancelled && pollData) {
-            setExistingPoll(pollData);
+            setExistingPoll({ ...pollData, questions: pollData.questions.map(readPollQuestion) });
             const rules = await fetchResultsAccessRules(pollId);
             const respRules = await fetchRespondentRules(pollId);
             if (!cancelled) {
@@ -432,7 +419,7 @@ const GuildPollNew = () => {
 
     const sortedQuestions = rawQuestions
       .slice()
-      .sort((a: PollQuestionRow, b: PollQuestionRow) => (a.display_order ?? 0) - (b.display_order ?? 0));
+      .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
 
     const generalQuestions: QuestionFormData[] = [];
     const questionIdToEditorId: Record<string, string> = {};

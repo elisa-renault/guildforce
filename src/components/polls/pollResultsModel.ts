@@ -413,7 +413,7 @@ const getTextEntries = (question: GuildPollQuestion, viewerUserId?: string | nul
         isViewerEntry: Boolean(viewerUserId) && response.user_id === viewerUserId,
       };
     })
-    .filter((entry): entry is PollResultsTextEntry => Boolean(entry))
+    .filter((entry) => entry !== null)
     .sort(
       (a, b) =>
         Number(b.isViewerEntry) - Number(a.isViewerEntry) ||

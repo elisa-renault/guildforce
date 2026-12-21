@@ -33,6 +33,7 @@ const closedPoll: GuildPoll = {
   status: 'closed',
   is_anonymous: false,
   allow_multiple_responses: false,
+  starts_at: null,
   ends_at: null,
   created_at: '2026-03-11T10:00:00.000Z',
   updated_at: '2026-03-11T10:00:00.000Z',

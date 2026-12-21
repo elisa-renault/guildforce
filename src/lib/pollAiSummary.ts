@@ -232,7 +232,7 @@ export const normalizePollQuestionAiSummariesPayload = (payload: unknown): PollQ
         summary: summary || undefined,
       } satisfies PollQuestionAiSummary;
     })
-    .filter((entry): entry is PollQuestionAiSummary => Boolean(entry));
+    .filter((entry) => entry !== null);
 };
 
 export const sha256Hex = async (value: string) => {

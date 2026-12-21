@@ -28,14 +28,14 @@ export interface GuildPollSection {
   questions?: GuildPollQuestion[];
 }
 
-export interface ScaleConfig {
+export type ScaleConfig = {
   min: number;
   max: number;
   step: number;
   display?: 'stars' | 'slider';
   min_label?: string;
   max_label?: string;
-}
+};
 
 // Condition for conditional questions
 export type ConditionOperator = 
@@ -189,11 +189,11 @@ export interface PollResultsAccessConfig {
   rules: PollResultsAccessRule[];
 }
 
-export interface PollResultsCohortFilter {
+export type PollResultsCohortFilter = {
   question_id: string;
   question_type: PollResultsCohortFilterableQuestionType;
   match_value: string;
-}
+};
 
 export interface PollResultsCohortQuestionResult {
   question_id: string;

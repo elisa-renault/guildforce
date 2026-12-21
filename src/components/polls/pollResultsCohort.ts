@@ -6,7 +6,7 @@ import type {
   ResponseValue,
 } from '@/types/poll';
 
-const FILTERABLE_TYPES = new Set<PollResultsCohortFilterableQuestionType>([
+const FILTERABLE_TYPES: ReadonlySet<GuildPollQuestion['question_type']> = new Set<PollResultsCohortFilterableQuestionType>([
   'single_choice',
   'multiple_choice',
   'rating',
@@ -17,13 +17,9 @@ const FILTERABLE_TYPES = new Set<PollResultsCohortFilterableQuestionType>([
 ]);
 
 export interface PollResultsCohortOption {
-  question: GuildPollQuestion;
+  question: GuildPollQuestion & { question_type: PollResultsCohortFilterableQuestionType };
   matchValues: string[];
 }
-
-const isFilterableQuestionType = (
-  questionType: GuildPollQuestion['question_type'],
-): questionType is PollResultsCohortFilterableQuestionType => FILTERABLE_TYPES.has(questionType as PollResultsCohortFilterableQuestionType);
 
 const extractMatchValues = (question: GuildPollQuestion): string[] => {
   const values = new Set<string>();
@@ -58,8 +54,8 @@ const extractMatchValues = (question: GuildPollQuestion): string[] => {
 export const getPollResultsCohortOptions = (poll: GuildPoll): PollResultsCohortOption[] =>
   (poll.questions || [])
     .filter(
-      (question) =>
-        isFilterableQuestionType(question.question_type) &&
+      (question): question is PollResultsCohortOption['question'] =>
+        FILTERABLE_TYPES.has(question.question_type) &&
         (question.effective_visibility || 'full') !== 'none',
     )
     .map((question) => ({
