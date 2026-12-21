@@ -1,7 +1,8 @@
+import { Shield, Heart, Sword } from 'lucide-react';
+
 import { Badge } from '@/components/ui/badge';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Role } from '@/data/wowClasses';
-import { Shield, Heart, Sword } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface RoleBadgeProps {

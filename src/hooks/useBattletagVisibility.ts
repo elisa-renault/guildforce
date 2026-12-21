@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+
 import { useAuth } from '@/contexts/AuthContext';
 import { useIsAdmin } from '@/hooks/useAdmin';
 import { supabase } from '@/integrations/supabase/client';
@@ -107,7 +108,7 @@ export function useBattletagVisibility(
     }
 
     checkVisibility();
-  }, [targetUserId, user, isAdmin, adminLoading]);
+  }, [targetUserId, user, isAdmin, adminLoading, options?.skipSelfCheck]);
 
   return { canSeeBattletag, isLoading };
 }

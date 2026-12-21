@@ -10,11 +10,11 @@ import { PostHogErrorBoundary } from "@/components/analytics/PostHogErrorBoundar
 import { Footer } from "@/components/Footer";
 import { GlobalNav } from "@/components/GlobalNav";
 import { StickyBottomBar } from "@/components/StickyBottomBar";
+import { Toaster as Sonner } from "@/components/ui/AppToaster";
 import { LoadingScreen } from "@/components/ui/loading-screen";
-import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { AuthProvider } from "@/contexts/AuthContext";
-import { LanguageProvider } from "@/contexts/LanguageContext";
+import { AuthProvider } from "@/contexts/AuthProvider";
+import { LanguageProvider } from "@/contexts/LanguageProvider";
 import { CommandPaletteProvider } from "@/features/command-palette";
 import { cn } from "@/lib/utils";
 

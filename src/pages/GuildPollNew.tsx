@@ -54,6 +54,19 @@ interface ExistingPollData {
   questions?: GuildPollQuestion[];
 }
 
+const toQuestionFormData = (q: GuildPollQuestion): QuestionFormData => ({
+  id: q.id,
+  section_id: q.section_id ?? null,
+  question_text: q.question_text || '',
+  question_type: q.question_type,
+  analysis_intent: q.analysis_intent ?? 'decision',
+  is_required: !!q.is_required,
+  options: Array.isArray(q.options) ? q.options : [],
+  scale_config: q.scale_config ?? null,
+  allow_other: q.allow_other ?? false,
+  condition: q.condition ?? null,
+});
+
 const GuildPollNew = () => {
   const navigate = useNavigate();
   const { regionSlug, serverSlug, guildSlug, pollId } = useParams();
@@ -94,6 +107,79 @@ const GuildPollNew = () => {
 
   useEffect(() => {
     let cancelled = false;
+
+    const loadMembersAndRanks = async (id: string) => {
+      // Fetch members with profiles for access rules
+      const { data: rosterCache, error: rosterCacheError } = await supabase
+        .from('guild_roster_cache')
+        .select('matched_user_id, rank_index, rank_name')
+        .eq('guild_id', id)
+        .not('matched_user_id', 'is', null);
+      if (rosterCacheError) throw rosterCacheError;
+
+      // Get unique user IDs and fetch their profiles
+      const userIds = [
+        ...new Set(rosterCache?.map((r) => r.matched_user_id).filter(Boolean) || []),
+      ];
+      if (userIds.length > 0) {
+        const { data: profiles, error: profilesError } = await supabase
+          .from('profiles')
+          .select('id, username')
+          .in('id', userIds);
+        if (profilesError) throw profilesError;
+        if (cancelled) return;
+        setMembers(profiles?.map((p) => ({ user_id: p.id, username: p.username })) || []);
+      } else if (!cancelled) {
+        setMembers([]);
+      }
+
+      // Get unique ranks
+      const uniqueRanks = new Map<number, string>();
+      rosterCache?.forEach((r) => {
+        if (r.rank_index !== null && !uniqueRanks.has(r.rank_index)) {
+          const normalizedLabel = formatRankLabel({
+            rankName: r.rank_name,
+            rankIndex: r.rank_index,
+            rankLabel,
+            guildMasterLabel: t.guild.rank0,
+            customLabel: rankLabels[r.rank_index],
+          });
+          uniqueRanks.set(r.rank_index, normalizedLabel);
+        }
+      });
+      if (!cancelled) {
+        setRanks(
+          Array.from(uniqueRanks.entries()).map(([rank_index, rank_name]) => ({
+            rank_index,
+            rank_name,
+          }))
+        );
+      }
+    };
+
+    const loadExistingPoll = async (id: string) => {
+      const { data: pollData, error: pollError } = await supabase
+        .from('guild_polls')
+        .select(`
+          *,
+          sections:guild_poll_sections(*),
+          questions:guild_poll_questions(*)
+        `)
+        .eq('id', id)
+        .single();
+
+      if (pollError) throw pollError;
+
+      if (!cancelled && pollData) {
+        setExistingPoll({ ...pollData, questions: pollData.questions.map(readPollQuestion) });
+        const rules = await fetchResultsAccessRules(id);
+        const respRules = await fetchRespondentRules(id);
+        if (!cancelled) {
+          setInitialAccessConfig(rules);
+          setInitialRespondentRules(respRules);
+        }
+      }
+    };
 
     const fetchData = async () => {
       if (!user || !regionSlug || !serverSlug || !guildSlug) return;
@@ -154,77 +240,8 @@ const GuildPollNew = () => {
         if (cancelled) return;
         setRosters(rostersData || []);
 
-        // Fetch members with profiles for access rules
-        const { data: rosterCache, error: rosterCacheError } = await supabase
-          .from('guild_roster_cache')
-          .select('matched_user_id, rank_index, rank_name')
-          .eq('guild_id', matchedGuild.id)
-          .not('matched_user_id', 'is', null);
-        if (rosterCacheError) throw rosterCacheError;
-
-        // Get unique user IDs and fetch their profiles
-        const userIds = [
-          ...new Set(rosterCache?.map((r) => r.matched_user_id).filter(Boolean) || []),
-        ];
-        if (userIds.length > 0) {
-          const { data: profiles, error: profilesError } = await supabase
-            .from('profiles')
-            .select('id, username')
-            .in('id', userIds);
-          if (profilesError) throw profilesError;
-          if (cancelled) return;
-          setMembers(profiles?.map((p) => ({ user_id: p.id, username: p.username })) || []);
-        } else if (!cancelled) {
-          setMembers([]);
-        }
-
-        // Get unique ranks
-        const uniqueRanks = new Map<number, string>();
-        rosterCache?.forEach((r) => {
-          if (r.rank_index !== null && !uniqueRanks.has(r.rank_index)) {
-            const normalizedLabel = formatRankLabel({
-              rankName: r.rank_name,
-              rankIndex: r.rank_index,
-              rankLabel,
-              guildMasterLabel: t.guild.rank0,
-              customLabel: rankLabels[r.rank_index],
-            });
-            uniqueRanks.set(r.rank_index, normalizedLabel);
-          }
-        });
-        if (!cancelled) {
-          setRanks(
-            Array.from(uniqueRanks.entries()).map(([rank_index, rank_name]) => ({
-              rank_index,
-              rank_name,
-            }))
-          );
-        }
-
-        // If editing, fetch existing poll and access rules
-        if (pollId) {
-          const { data: pollData, error: pollError } = await supabase
-            .from('guild_polls')
-            .select(`
-              *,
-              sections:guild_poll_sections(*),
-              questions:guild_poll_questions(*)
-            `)
-            .eq('id', pollId)
-            .single();
-
-          if (pollError) throw pollError;
-
-          if (!cancelled && pollData) {
-            setExistingPoll({ ...pollData, questions: pollData.questions.map(readPollQuestion) });
-            const rules = await fetchResultsAccessRules(pollId);
-            const respRules = await fetchRespondentRules(pollId);
-            if (!cancelled) {
-              setInitialAccessConfig(rules);
-              setInitialRespondentRules(respRules);
-            }
-          }
-        }
+        await loadMembersAndRanks(matchedGuild.id);
+        if (!cancelled && pollId) await loadExistingPoll(pollId);
       } catch {
         toast({
           title: t.polls.unstableConnection,
@@ -443,18 +460,7 @@ const GuildPollNew = () => {
         questionIdToEditorId[q.id] = editorId;
       }
 
-      const qForm: QuestionFormData = {
-        id: q.id,
-        section_id: q.section_id ?? null,
-        question_text: q.question_text || '',
-        question_type: q.question_type,
-        analysis_intent: q.analysis_intent ?? 'decision',
-        is_required: !!q.is_required,
-        options: Array.isArray(q.options) ? q.options : [],
-        scale_config: q.scale_config ?? null,
-        allow_other: q.allow_other ?? false,
-        condition: q.condition ?? null,
-      };
+      const qForm = toQuestionFormData(q);
 
       if (qForm.section_id && sectionsById.has(qForm.section_id)) {
         sectionsById.get(qForm.section_id)!.questions.push(qForm);

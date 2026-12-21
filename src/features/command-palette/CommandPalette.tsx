@@ -22,6 +22,7 @@ import type {
   CommandPaletteResultType,
 } from './types';
 import { useCommandPaletteSearch } from './useCommandPaletteSearch';
+import type { Language } from '@/i18n/config';
 import type { LucideIcon } from 'lucide-react';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -41,7 +42,6 @@ import { BATTLENET_CLASS_MAP } from '@/data/battlenetClasses';
 import { getLocalizedClassName } from '@/data/wowClasses';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useIsAdmin } from '@/hooks/useAdmin';
-import type { Language } from '@/i18n/config';
 import { supabase } from '@/integrations/supabase/client';
 import { wowClassColorValue } from '@/lib/design-tokens';
 import log from '@/lib/logger';

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { toast } from '@/components/ui/sonner';
 
 import type {
   GuildSecretAccessRule,
@@ -8,6 +7,7 @@ import type {
   GuildSecretSummary,
 } from '@/lib/guildVault';
 
+import { toast } from '@/components/ui/sonner';
 import { supabase } from '@/integrations/supabase/client';
 
 interface UseGuildVaultOptions {

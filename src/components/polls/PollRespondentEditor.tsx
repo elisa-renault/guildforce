@@ -1,10 +1,11 @@
+import { Plus, Trash2, Users, Crown, Target } from 'lucide-react';
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { useLanguage } from '@/contexts/LanguageContext';
+
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Plus, Trash2, Users, Crown, Target } from 'lucide-react';
+import { Switch } from '@/components/ui/switch';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
 import { formatRankLabel } from '@/lib/rankLabel';
 

@@ -1,11 +1,12 @@
+import { Download, Loader2, ShieldAlert } from 'lucide-react';
 import { useState } from 'react';
+
 import { GlowCard } from '@/components/GlowCard';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { resolveSemanticMessage } from '@/i18n/semantic';
 import { supabase } from '@/integrations/supabase/client';
-import { Button } from '@/components/ui/button';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Download, Loader2, ShieldAlert } from 'lucide-react';
 import { getSupabaseUrl } from '@/lib/supabaseConfig';
 
 export function AdminBackupSection() {

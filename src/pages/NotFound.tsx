@@ -1,13 +1,13 @@
-import { useLocation, useNavigate } from "react-router-dom";
-import { useEffect } from "react";
-import { CosmicBackground } from "@/components/CosmicBackground";
-import { GlowCard } from "@/components/GlowCard";
-import { CosmicButton } from "@/components/CosmicButton";
-import { PageContainer } from "@/components/layout/PageContainer";
 import { Home, AlertCircle } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+
+import { CosmicBackground } from "@/components/CosmicBackground";
+import { CosmicButton } from "@/components/CosmicButton";
+import { GlowCard } from "@/components/GlowCard";
+import { PageContainer } from "@/components/layout/PageContainer";
+
 
 const NotFound = () => {
-  const location = useLocation();
   const navigate = useNavigate();
 
   // 404 errors are handled silently - no console logging in production

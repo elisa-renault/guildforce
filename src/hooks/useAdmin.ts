@@ -1,15 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+
 import { useAuth } from '@/contexts/AuthContext';
+import { supabase } from '@/integrations/supabase/client';
 
 type AppRole = 'admin' | 'moderator' | 'user';
 
-interface UserRole {
-  id: string;
-  user_id: string;
-  role: AppRole;
-  created_at: string;
-}
 
 interface UserWithRoles {
   id: string;
@@ -45,7 +40,7 @@ export function useIsAdmin() {
         } else {
           setIsAdmin(!!data);
         }
-      } catch (err) {
+      } catch {
         setIsAdmin(false);
       } finally {
         setLoading(false);
@@ -90,7 +85,7 @@ export function useAdminRoles() {
           setIsAdmin(roles.includes('admin'));
           setIsModerator(roles.includes('admin') || roles.includes('moderator'));
         }
-      } catch (err) {
+      } catch {
         setIsAdmin(false);
         setIsModerator(false);
       } finally {
@@ -131,7 +126,7 @@ export function useIsModerator() {
         } else {
           setIsModerator(data && data.length > 0);
         }
-      } catch (err) {
+      } catch {
         setIsModerator(false);
       } finally {
         setLoading(false);
@@ -145,7 +140,6 @@ export function useIsModerator() {
 }
 
 export function useAdminActions() {
-  const { user } = useAuth();
 
   const fetchAllUsers = useCallback(async (): Promise<UserWithRoles[]> => {
     const { data: profiles, error } = await supabase

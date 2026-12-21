@@ -1,5 +1,5 @@
 import { Shield, Heart, Sword, Swords, Crosshair, AlertTriangle, Users, Filter, CheckCircle2, Clock, XCircle, UserCheck, UserMinus, UserX, Armchair, Hash, Check, ChevronDown, Target, Star } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
 
 import { GlowCard } from '@/components/GlowCard';
@@ -178,6 +178,13 @@ type AnalyticsFilterOption<Value extends string> = {
   labelColorClass?: string;
 };
 
+const getFirstApprovedWish = (member: MemberWish) =>
+  (member.wishes || [])
+    .filter(
+      (wish) =>
+        !!wish.class_id && (wish.validation_status || 'pending') === 'approved',
+    )
+    .sort((a, b) => a.choice_index - b.choice_index)[0] || null;
 export const RosterAnalytics = ({
   members,
   rosterMembers = [],
@@ -207,12 +214,6 @@ export const RosterAnalytics = ({
   const [compositionAbilities, setCompositionAbilities] = useState<CompositionAbilityRow[]>(metadata?.compositionAbilities ?? []);
   const [compositionMappings, setCompositionMappings] = useState<CompositionAbilityMappingRow[]>(metadata?.compositionMappings ?? []);
   const [wowSpells, setWowSpells] = useState<WowSpellRow[]>(metadata?.wowSpells ?? []);
-  const tokenNames: Record<TokenGroupId, string> = {
-    dreadful: t.dashboard.tokenCloth,
-    mystic: t.dashboard.tokenLeather,
-    venerated: t.dashboard.tokenMail,
-    zenith: t.dashboard.tokenPlate,
-  };
 
   useEffect(() => {
     if (metadata) {
@@ -313,14 +314,6 @@ export const RosterAnalytics = ({
 
   const maxWishIndex = wishScopeFilter === 'first_approved' ? 13 : Number(wishScopeFilter);
 
-  const getFirstApprovedWish = (member: MemberWish) =>
-    (member.wishes || [])
-      .filter(
-        (wish) =>
-          !!wish.class_id && (wish.validation_status || 'pending') === 'approved',
-      )
-      .sort((a, b) => a.choice_index - b.choice_index)[0] || null;
-
   const defaultAnalyticsFilters = useMemo(() => {
     const hasApprovedWishes = members.some(member => getFirstApprovedWish(member));
     const hasSelectedMembersWithApprovedWishes = members.some(
@@ -374,7 +367,7 @@ export const RosterAnalytics = ({
       if (!hasWishes) return false;
       return true;
     });
-    
+
     if (commitmentFilter !== 'all') {
       filtered = filtered.filter(m => m.status === commitmentFilter);
     }
@@ -387,15 +380,15 @@ export const RosterAnalytics = ({
   }, [members, commitmentFilter, rosterDecisionFilter]);
 
   // Check if spec matches role and range filters
-  const specMatchesFilters = (specId: string): boolean => {
+  const specMatchesFilters = useCallback((specId: string): boolean => {
     const spec = getSpecById(specId);
     if (!spec) return false;
     if (roleFilter !== 'all' && spec.role !== roleFilter) return false;
     if (rangeFilter !== 'all' && spec.range !== rangeFilter) return false;
     return true;
-  };
+  }, [roleFilter, rangeFilter]);
 
-  const wishMatchesFilters = (
+  const wishMatchesFilters = useCallback((
     member: MemberWish,
     wish: MemberWish['wishes'][number],
   ): boolean => {
@@ -418,15 +411,15 @@ export const RosterAnalytics = ({
     if (roleFilter === 'all' && rangeFilter === 'all') return true;
     const specIds = specScopeFilter === 'primary' ? wish.spec_ids.slice(0, 1) : wish.spec_ids;
     return specIds.some(specId => specMatchesFilters(specId));
-  };
+  }, [maxWishIndex, wishScopeFilter, validationFilter, roleFilter, rangeFilter, specScopeFilter, specMatchesFilters]);
 
   const filteredMemberCount = useMemo(() => {
     return filteredMembers.filter(member =>
       member.wishes.some(wish => wishMatchesFilters(member, wish))
     ).length;
-  }, [filteredMembers, wishScopeFilter, maxWishIndex, specScopeFilter, roleFilter, rangeFilter, validationFilter]);
+  }, [filteredMembers, wishMatchesFilters]);
 
-  const getFirstWishSpec = (wish: MemberWish['wishes'][number]) => {
+  const getFirstWishSpec = useCallback((wish: MemberWish['wishes'][number]) => {
     const specId = wish.spec_ids?.[0];
     if (!specId) return null;
     const spec = getSpecById(specId);
@@ -434,7 +427,7 @@ export const RosterAnalytics = ({
     if (roleFilter !== 'all' && spec.role !== roleFilter) return null;
     if (rangeFilter !== 'all' && spec.range !== rangeFilter) return null;
     return spec;
-  };
+  }, [roleFilter, rangeFilter]);
 
   // Calculate class distribution based on filter with player names
   const classStats = useMemo(() => {
@@ -468,7 +461,7 @@ export const RosterAnalytics = ({
         } as ClassStat;
       })
       .sort((a, b) => b.total - a.total);
-  }, [filteredMembers, language, maxWishIndex, specScopeFilter, roleFilter, rangeFilter, validationFilter]);
+  }, [filteredMembers, language, wishMatchesFilters]);
 
   // Calculate max for bar scaling
   const maxClassTotal = useMemo(() => {
@@ -476,6 +469,12 @@ export const RosterAnalytics = ({
   }, [classStats]);
 
   const tokenStats = useMemo(() => {
+    const tokenNames: Record<TokenGroupId, string> = {
+      dreadful: t.dashboard.tokenCloth,
+      mystic: t.dashboard.tokenLeather,
+      venerated: t.dashboard.tokenMail,
+      zenith: t.dashboard.tokenPlate,
+    };
     const classMap = new Map(classStats.map(stat => [stat.id, stat]));
     return tokenGroupConfig.map((group) => {
       const classes = group.classIds.map((classId) => {
@@ -499,7 +498,7 @@ export const RosterAnalytics = ({
         players,
       } as TokenStat;
     });
-  }, [classStats, language, tokenNames]);
+  }, [classStats, language, t.dashboard]);
 
   const totalTokenWishes = tokenStats.reduce((sum, stat) => sum + stat.total, 0);
   const maxTokenTotal = Math.max(...tokenStats.map(stat => stat.total), 1);
@@ -515,7 +514,7 @@ export const RosterAnalytics = ({
         getWishSpecIds: wish => (specScopeFilter === 'primary' ? wish.spec_ids?.slice(0, 1) ?? [] : wish.spec_ids ?? []),
       },
     );
-  }, [filteredMembers, raidEffects, wowSpells, language, validationFilter, maxWishIndex, specScopeFilter, roleFilter, rangeFilter]);
+  }, [filteredMembers, raidEffects, wowSpells, language, wishMatchesFilters, specScopeFilter]);
 
   const compositionCoverageLabels = useMemo(() => ({
     combat_res: t.dashboard.compositionCoverageLabels.combatResurrection,
@@ -601,11 +600,8 @@ export const RosterAnalytics = ({
     wowSpells,
     language,
     compositionCoverageLabels,
-    validationFilter,
-    maxWishIndex,
     specScopeFilter,
-    roleFilter,
-    rangeFilter,
+    wishMatchesFilters,
   ]);
   const compositionCoverageSections = useMemo(() => (
     buildCompositionCoverageSections(majorBuffsDebuffs, compositionCoverage)
@@ -783,44 +779,48 @@ export const RosterAnalytics = ({
               const spellNames = 'spellNames' in stat ? stat.spellNames : [];
               const spellEntries = 'spellEntries' in stat ? stat.spellEntries : [];
               const singleProviderClassColor = getSingleProviderClassColor(stat);
-              const rowTone = isRequired
-                ? isCovered
-                  ? 'border-status-success/20 bg-status-success/5 hover:bg-status-success/10'
-                  : 'border-border/50 bg-muted/10 hover:border-status-error/30 hover:bg-status-error/5'
-                : 'border-border/50 bg-muted/5 hover:border-border hover:bg-muted/10';
-              const countTone = isRequired
-                ? isCovered
-                  ? 'border-status-success/30 bg-status-success/10 text-status-success'
-                  : 'border-status-error/25 bg-status-error/10 text-status-error'
-                : 'border-border/60 bg-muted/20 text-muted-foreground';
-              const statusColor = isTopRaidEssential ? topRaidEssentialColor : isCovered ? singleProviderClassColor : 'hsl(var(--status-error))';
-              const countStyle = statusColor
-                ? {
-                    borderColor: statusColor,
-                    color: statusColor,
-                    backgroundColor: `color-mix(in srgb, ${statusColor} 12%, transparent)`,
-                  }
-                : undefined;
-              const rowStyle = isTopRaidEssential
-                ? {
-                    borderColor: `color-mix(in srgb, ${topRaidEssentialColor} 65%, transparent)`,
-                    backgroundColor: `color-mix(in srgb, ${topRaidEssentialColor} 13%, transparent)`,
-                    boxShadow: `0 0 18px color-mix(in srgb, ${topRaidEssentialColor} 18%, transparent)`,
-                    color: topRaidEssentialColor,
-                  }
-                : singleProviderClassColor
-                ? {
-                    borderColor: `color-mix(in srgb, ${singleProviderClassColor} 45%, transparent)`,
-                    backgroundColor: `color-mix(in srgb, ${singleProviderClassColor} 9%, transparent)`,
-                    color: singleProviderClassColor,
-                  }
-                : undefined;
-              const labelStyle = isTopRaidEssential
-                ? { color: topRaidEssentialColor }
-                : singleProviderClassColor
-                  ? { color: singleProviderClassColor }
+              const getCoverageStyles = () => {
+                const rowTone = isRequired
+                  ? isCovered
+                    ? 'border-status-success/20 bg-status-success/5 hover:bg-status-success/10'
+                    : 'border-border/50 bg-muted/10 hover:border-status-error/30 hover:bg-status-error/5'
+                  : 'border-border/50 bg-muted/5 hover:border-border hover:bg-muted/10';
+                const countTone = isRequired
+                  ? isCovered
+                    ? 'border-status-success/30 bg-status-success/10 text-status-success'
+                    : 'border-status-error/25 bg-status-error/10 text-status-error'
+                  : 'border-border/60 bg-muted/20 text-muted-foreground';
+                const statusColor = isTopRaidEssential ? topRaidEssentialColor : isCovered ? singleProviderClassColor : 'hsl(var(--status-error))';
+                const countStyle = statusColor
+                  ? {
+                      borderColor: statusColor,
+                      color: statusColor,
+                      backgroundColor: `color-mix(in srgb, ${statusColor} 12%, transparent)`,
+                    }
                   : undefined;
-              const labelTone = isRequired && !isCovered ? 'text-muted-foreground' : 'text-foreground';
+                const rowStyle = isTopRaidEssential
+                  ? {
+                      borderColor: `color-mix(in srgb, ${topRaidEssentialColor} 65%, transparent)`,
+                      backgroundColor: `color-mix(in srgb, ${topRaidEssentialColor} 13%, transparent)`,
+                      boxShadow: `0 0 18px color-mix(in srgb, ${topRaidEssentialColor} 18%, transparent)`,
+                      color: topRaidEssentialColor,
+                    }
+                  : singleProviderClassColor
+                  ? {
+                      borderColor: `color-mix(in srgb, ${singleProviderClassColor} 45%, transparent)`,
+                      backgroundColor: `color-mix(in srgb, ${singleProviderClassColor} 9%, transparent)`,
+                      color: singleProviderClassColor,
+                    }
+                  : undefined;
+                const labelStyle = isTopRaidEssential
+                  ? { color: topRaidEssentialColor }
+                  : singleProviderClassColor
+                    ? { color: singleProviderClassColor }
+                    : undefined;
+                const labelTone = isRequired && !isCovered ? 'text-muted-foreground' : 'text-foreground';
+                return { rowTone, countTone, statusColor, countStyle, rowStyle, labelStyle, labelTone };
+              };
+              const { rowTone, countTone, statusColor, countStyle, rowStyle, labelStyle, labelTone } = getCoverageStyles();
               return (
                 <UITooltip key={statKey} delayDuration={40}>
                   <TooltipTrigger asChild>
@@ -923,7 +923,7 @@ export const RosterAnalytics = ({
 
     const maxCount = sorted.length > 0 ? sorted[0].count : 1;
     return sorted.map(s => ({ ...s, maxCount }));
-  }, [filteredMembers, language, maxWishIndex, specScopeFilter, roleFilter, rangeFilter, validationFilter]);
+  }, [filteredMembers, language, roleFilter, rangeFilter, specScopeFilter, wishMatchesFilters, specMatchesFilters]);
 
   // Calculate roles by priority based on filter
   const rolesByPriority = useMemo(() => {
@@ -951,7 +951,7 @@ export const RosterAnalytics = ({
       { role: 'healer' as Role, ...stats.healer },
       { role: 'dps' as Role, ...stats.dps },
     ] as RoleByPriority[];
-  }, [filteredMembers, maxWishIndex, specScopeFilter, roleFilter, rangeFilter, validationFilter]);
+  }, [filteredMembers, getFirstWishSpec, wishMatchesFilters]);
 
   // Calculate range distribution based on filter
   const rangeStats = useMemo(() => {
@@ -980,7 +980,7 @@ export const RosterAnalytics = ({
         players: Array.from(stats.ranged.players),
       },
     };
-  }, [filteredMembers, maxWishIndex, specScopeFilter, roleFilter, rangeFilter, validationFilter]);
+  }, [filteredMembers, getFirstWishSpec, wishMatchesFilters]);
 
   // Missing classes (no one has this class in any wish)
   const missingClasses = useMemo(() => {
@@ -1112,23 +1112,27 @@ export const RosterAnalytics = ({
   };
   const selectAllRosterMembers = () => setRosterMemberFilters(null);
   const deselectAllRosterMembers = () => setRosterMemberFilters([]);
-  const rosterMemberFilterCount = rosterMemberFilters === null ? 0 : rosterMemberFilters.length;
-  const hasRosterMemberFilter = rosterMemberFilters !== null;
+  const getFilterCounts = () => {
+    const rosterMemberFilterCount = rosterMemberFilters === null ? 0 : rosterMemberFilters.length;
+    const hasRosterMemberFilter = rosterMemberFilters !== null;
 
-  const playersFilterCount =
-    (commitmentFilter !== 'all' ? 1 : 0) +
-    (rosterDecisionFilter !== 'all' ? 1 : 0) +
-    (hasRosterMemberFilter ? rosterMemberFilterCount : 0);
-  const wishesFilterCount =
-    (wishScopeFilter !== '13' ? 1 : 0) +
-    (validationFilter !== 'all' ? 1 : 0);
-  const specsFilterCount =
-    (specScopeFilter !== 'primary' ? 1 : 0) +
-    (roleFilter !== 'all' ? 1 : 0) +
-    (rangeFilter !== 'all' ? 1 : 0);
-  const hasPlayersFilters = playersFilterCount > 0 || hasRosterMemberFilter;
-  const hasWishesFilters = wishesFilterCount > 0;
-  const hasSpecsFilters = specsFilterCount > 0;
+    const playersFilterCount =
+      (commitmentFilter !== 'all' ? 1 : 0) +
+      (rosterDecisionFilter !== 'all' ? 1 : 0) +
+      (hasRosterMemberFilter ? rosterMemberFilterCount : 0);
+    const wishesFilterCount =
+      (wishScopeFilter !== '13' ? 1 : 0) +
+      (validationFilter !== 'all' ? 1 : 0);
+    const specsFilterCount =
+      (specScopeFilter !== 'primary' ? 1 : 0) +
+      (roleFilter !== 'all' ? 1 : 0) +
+      (rangeFilter !== 'all' ? 1 : 0);
+    const hasPlayersFilters = playersFilterCount > 0 || hasRosterMemberFilter;
+    const hasWishesFilters = wishesFilterCount > 0;
+    const hasSpecsFilters = specsFilterCount > 0;
+    return { playersFilterCount, wishesFilterCount, specsFilterCount, hasPlayersFilters, hasWishesFilters, hasSpecsFilters };
+  };
+  const { playersFilterCount, wishesFilterCount, specsFilterCount, hasPlayersFilters, hasWishesFilters, hasSpecsFilters } = getFilterCounts();
 
   const renderFilterChoice = <Value extends string>({
     value,
@@ -1287,9 +1291,10 @@ export const RosterAnalytics = ({
     : t.dashboard.tokenRiskNone;
 
   // Calculate totals for KPI bar
-  const totalTanks = rolesByPriority.find(r => r.role === 'tank');
-  const totalHealers = rolesByPriority.find(r => r.role === 'healer');
-  const totalDps = rolesByPriority.find(r => r.role === 'dps');
+  const countRoleWishes = (role: Role) => {
+    const totals = rolesByPriority.find((item) => item.role === role);
+    return totals ? totals.wish1 + totals.other : 0;
+  };
 
   // Pie chart data
   const totalRange = rangeStats.melee.count + rangeStats.ranged.count;
@@ -1319,9 +1324,9 @@ export const RosterAnalytics = ({
   const formatKpiLabel = (label: string) =>
     label ? `${label.charAt(0).toLocaleUpperCase(language)}${label.slice(1)}` : label;
 
-  const tankCount = (totalTanks?.wish1 || 0) + (totalTanks?.other || 0);
-  const healerCount = (totalHealers?.wish1 || 0) + (totalHealers?.other || 0);
-  const dpsCount = (totalDps?.wish1 || 0) + (totalDps?.other || 0);
+  const tankCount = countRoleWishes('tank');
+  const healerCount = countRoleWishes('healer');
+  const dpsCount = countRoleWishes('dps');
   const meleeCount = rangeStats.melee.count;
   const rangedCount = rangeStats.ranged.count;
 
@@ -1410,212 +1415,508 @@ export const RosterAnalytics = ({
     );
   };
 
+  const renderFilters = () => (
+    <div className="sticky top-[var(--app-header-height,0px)] z-20 -mx-2 border-y border-border/50 bg-background/85 px-2 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/70 sm:mx-0 sm:rounded-lg sm:border">
+      <FilterBar className="gap-3">
+        <Popover open={playersOpen} onOpenChange={setPlayersOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            variant="outline"
+            size="sm"
+            className={cn(
+              filterControlClassName,
+              'gap-2',
+              hasPlayersFilters ? activeFilterControlClassName : 'text-muted-foreground',
+            )}
+          >
+            <Users className="h-4 w-4" />
+            <span>{t.guild.members}</span>
+            {hasPlayersFilters && (
+              <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-xs">
+                {playersFilterCount}
+              </Badge>
+            )}
+            <ChevronDown className="h-3.5 w-3.5 opacity-50" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-auto min-w-40 bg-card p-3" align="start">
+          <div className="space-y-3">
+            {renderRosterMemberSelector()}
+            <Separator />
+            <div>
+              <h4 className="mb-2 text-sm font-medium">{t.dashboard.commitment}</h4>
+              {renderFilterChoice<CommitmentFilter>({
+                value: commitmentFilter,
+                options: commitmentOptions,
+                clearValue: 'all',
+                onValueChange: setCommitmentFilter,
+              })}
+            </div>
+            <Separator />
+            <div>
+              <h4 className="mb-2 text-sm font-medium">{t.wishes.rosterDecision.title}</h4>
+              {renderFilterChoice({
+                value: rosterDecisionFilter,
+                options: rosterDecisionOptions,
+                clearValue: 'all',
+                onValueChange: (v) => {
+                  setRosterDecisionFilterTouched(true);
+                  setRosterDecisionFilter(v);
+                },
+              })}
+            </div>
+          </div>
+        </PopoverContent>
+      </Popover>
+
+      <Popover open={wishesOpen} onOpenChange={setWishesOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            variant="outline"
+            size="sm"
+            className={cn(
+              filterControlClassName,
+              'gap-2',
+              hasWishesFilters ? activeFilterControlClassName : 'text-muted-foreground',
+            )}
+          >
+            <Hash className="h-4 w-4" />
+            <span>{s('dashboard.roster_filters.wishes_title')}</span>
+            {hasWishesFilters && (
+              <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-xs">
+                {wishesFilterCount}
+              </Badge>
+            )}
+            <ChevronDown className="h-3.5 w-3.5 opacity-50" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-72 max-w-[calc(100vw-1rem)] bg-card p-3" align="start">
+          <div className="space-y-3">
+            <div>
+              {renderFilterChoice({
+                value: wishScopeFilter,
+                options: [firstApprovedWishScopeOption],
+                clearValue: '13',
+                onValueChange: (v) => {
+                  setWishScopeFilterTouched(true);
+                  setWishScopeFilter(v);
+                },
+              })}
+            </div>
+            <Separator />
+            <div>
+              <h4 className="mb-2 text-sm font-medium">{t.dashboard.wishRangeFilter}</h4>
+              {renderFilterChoice({
+                value: wishScopeFilter,
+                options: wishRangeOptions,
+                clearValue: '13',
+                onValueChange: (v) => {
+                  setWishScopeFilterTouched(true);
+                  setWishScopeFilter(v);
+                },
+              })}
+            </div>
+            <Separator />
+            <div>
+              <h4 className="mb-2 text-sm font-medium">{t.dashboard.validation}</h4>
+              {renderFilterChoice({
+                value: validationFilter,
+                options: validationOptions,
+                clearValue: 'all',
+                onValueChange: (v) => {
+                  setValidationFilterTouched(true);
+                  setValidationFilter(v);
+                },
+              })}
+            </div>
+          </div>
+        </PopoverContent>
+      </Popover>
+
+      <Popover open={specsOpen} onOpenChange={setSpecsOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            variant="outline"
+            size="sm"
+            className={cn(
+              filterControlClassName,
+              'gap-2',
+              hasSpecsFilters ? activeFilterControlClassName : 'text-muted-foreground',
+            )}
+          >
+            <Target className="h-4 w-4" />
+            <span>{t.wishes.specs}</span>
+            {hasSpecsFilters && (
+              <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-xs">
+                {specsFilterCount}
+              </Badge>
+            )}
+            <ChevronDown className="h-3.5 w-3.5 opacity-50" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-72 max-w-[calc(100vw-1rem)] bg-card p-3" align="start">
+          <div className="space-y-3">
+            <div>
+              <h4 className="mb-2 text-sm font-medium">{t.dashboard.specializationScope}</h4>
+              {renderFilterChoice<SpecScopeFilter>({
+                value: specScopeFilter,
+                options: specScopeOptions,
+                onValueChange: setSpecScopeFilter,
+              })}
+            </div>
+            <Separator />
+            <div>
+              <h4 className="mb-2 text-sm font-medium">{s('dashboard.roster_filters.roles_title')}</h4>
+              {renderFilterChoice<RoleFilter>({
+                value: roleFilter,
+                options: roleOptions,
+                clearValue: 'all',
+                onValueChange: setRoleFilter,
+              })}
+            </div>
+            <Separator />
+            <div>
+              <h4 className="mb-2 text-sm font-medium">{t.dashboard.range}</h4>
+              {renderFilterChoice<RangeFilter>({
+                value: rangeFilter,
+                options: rangeOptions,
+                clearValue: 'all',
+                onValueChange: setRangeFilter,
+              })}
+            </div>
+          </div>
+        </PopoverContent>
+      </Popover>
+
+      </FilterBar>
+
+      <div className="mt-3 flex flex-col gap-3 border-t border-border/40 pt-3 text-sm text-muted-foreground lg:flex-row lg:items-start">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <Filter className="h-4 w-4 shrink-0 text-primary" />
+            <span className="font-medium text-foreground">{t.dashboard.activeAnalysisScope}</span>
+          </div>
+          <div className="flex min-w-0 flex-wrap gap-1.5">
+            {activeFilterItems.map((item) => (
+              <Badge
+                key={item}
+                variant="outline"
+                className="max-w-full border-border/60 bg-muted/15 px-2 py-0.5 text-xs font-medium text-muted-foreground"
+              >
+                <span className="min-w-0 truncate">{item}</span>
+              </Badge>
+            ))}
+          </div>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={resetAnalyticsFilters}
+          className="self-start lg:self-center"
+        >
+          {t.common.reset}
+        </Button>
+      </div>
+    </div>
+  );
+
+  const renderComposition = () => (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-12">
+      <section className="min-w-0 md:col-span-2 xl:col-span-12">
+        <div className="grid grid-cols-2 gap-2 min-[440px]:grid-cols-4 lg:grid-cols-7">
+          {compositionKpis.map(kpi => (
+            <div
+              key={kpi.key}
+              className="grid min-h-[64px] min-w-0 grid-cols-[44px_minmax(0,1fr)] overflow-hidden rounded-lg border shadow-sm shadow-background/30"
+              style={{
+                borderColor: `color-mix(in srgb, ${kpi.color} 48%, transparent)`,
+                backgroundImage: `linear-gradient(135deg, color-mix(in srgb, ${kpi.color} 15%, transparent), color-mix(in srgb, ${kpi.color} 6%, transparent))`,
+              }}
+            >
+              <div
+                className="flex items-center justify-center border-r [&_svg]:h-5 [&_svg]:w-5"
+                style={{
+                  borderColor: `color-mix(in srgb, ${kpi.color} 28%, transparent)`,
+                  backgroundColor: `color-mix(in srgb, ${kpi.color} 13%, transparent)`,
+                  color: kpi.color,
+                }}
+              >
+                {kpi.icon}
+              </div>
+              <div className="flex min-w-0 flex-col justify-center px-3 py-2">
+                <span className="min-w-0 truncate text-xs font-semibold leading-tight">
+                  {kpi.label}
+                </span>
+                <div
+                  className="mt-1 text-3xl font-extrabold leading-none tracking-tight tabular-nums"
+                  style={{
+                    color: kpi.color,
+                    textShadow: `0 0 18px color-mix(in srgb, ${kpi.color} 22%, transparent)`,
+                  }}
+                >
+                  {kpi.value}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-3">
+        <div className="flex h-full min-h-[260px] flex-col">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <h5 className="mb-2 text-xs font-semibold text-muted-foreground">{t.dashboard.rangeBalance}</h5>
+            {totalRange > 0 ? (
+              <div className="relative flex flex-1 items-center justify-center py-2">
+                {rangePieData.map(stat => {
+                  const isMelee = stat.key === 'melee';
+                  const positionClass = isMelee
+                    ? 'left-[calc(50%+6rem)] top-[31%] items-start text-left'
+                    : 'right-[calc(50%+6rem)] top-[69%] items-end text-right';
+                  const lineClass = isMelee
+                    ? 'right-full mr-2 bg-gradient-to-l from-current to-transparent'
+                    : 'left-full ml-2 bg-gradient-to-r from-current to-transparent';
+
+                  return (
+                    <UITooltip key={stat.key} delayDuration={100}>
+                      <TooltipTrigger asChild>
+                        <div
+                          className={`absolute z-10 flex -translate-y-1/2 cursor-help flex-col gap-1 ${positionClass}`}
+                          style={{ color: stat.color }}
+                        >
+                          <div className={`absolute top-1/2 h-px w-4 -translate-y-1/2 opacity-70 ${lineClass}`} />
+                          <div className="flex items-center gap-1.5 text-xs font-semibold">
+                            {isMelee && <div className="h-2 w-2 rounded-full" style={{ backgroundColor: stat.color }} />}
+                            {isMelee ? (
+                              <Swords className="h-3.5 w-3.5" />
+                            ) : (
+                              <Crosshair className="h-3.5 w-3.5" />
+                            )}
+                            <span className="max-w-20 truncate">{stat.name}</span>
+                            {!isMelee && <div className="h-2 w-2 rounded-full" style={{ backgroundColor: stat.color }} />}
+                          </div>
+                          <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
+                            {stat.value} ({Math.round((stat.value / totalRange) * 100)}%)
+                          </span>
+                        </div>
+                      </TooltipTrigger>
+                      <TooltipContent sideOffset={8} className="max-w-[320px] rounded-md border-border/80 px-3 py-2.5">
+                        {renderRosterTooltipContent(stat.name, stat.color, stat.players, { maxPlayers: null })}
+                      </TooltipContent>
+                    </UITooltip>
+                  );
+                })}
+
+                <div className="flex flex-1 items-center justify-center">
+                  <UITooltip open={!!hoveredRangeStat} delayDuration={40}>
+                    <TooltipTrigger asChild>
+                      <div
+                        className="h-48 w-48 shrink-0 cursor-help"
+                        onMouseLeave={() => setHoveredRangeKey(null)}
+                      >
+                        <ResponsiveContainer width="100%" height="100%">
+                          <PieChart>
+                            <Pie
+                              data={rangePieData}
+                              cx="50%"
+                              cy="50%"
+                              innerRadius={42}
+                              outerRadius={82}
+                              dataKey="value"
+                              stroke="none"
+                            >
+                              {rangePieData.map((entry, index) => (
+                                <Cell
+                                  key={`cell-${index}`}
+                                  fill={entry.color}
+                                  className="outline-none transition-opacity hover:opacity-90"
+                                  onMouseEnter={() => setHoveredRangeKey(entry.key)}
+                                />
+                              ))}
+                            </Pie>
+                          </PieChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </TooltipTrigger>
+                    {hoveredRangeStat && (
+                      <TooltipContent sideOffset={10} className="max-w-[320px] rounded-md border-border/80 px-3 py-2.5">
+                        {renderRosterTooltipContent(
+                          hoveredRangeStat.name,
+                          hoveredRangeStat.color,
+                          hoveredRangeStat.players,
+                          { maxPlayers: null },
+                        )}
+                      </TooltipContent>
+                    )}
+                  </UITooltip>
+                </div>
+              </div>
+            ) : (
+              <p className="text-center text-xs text-muted-foreground">{t.dashboard.noData}</p>
+            )}
+          </div>
+        </div>
+      </GlowCard>
+
+      <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-3">
+        <h4 className="text-sm font-medium mb-2">{t.dashboard.classes}</h4>
+        <div className="max-h-[260px] overflow-y-auto pr-1 space-y-1">
+          {classStats.map((stat) => (
+            <UITooltip key={stat.id} delayDuration={100}>
+              <TooltipTrigger asChild>
+                <div
+                  className="flex items-center gap-2 cursor-pointer group break-inside-avoid"
+                  onMouseEnter={() => setHoveredClass(stat.id)}
+                  onMouseLeave={() => setHoveredClass(null)}
+                >
+                  <div
+                    className="w-20 text-xs font-medium truncate transition-all duration-200"
+                    style={{ color: resolveClassColor(stat.color) }}
+                  >
+                    {stat.name}
+                  </div>
+                  <div className="flex-1 h-3.5 bg-muted/30 rounded-full overflow-hidden relative">
+                    <div
+                      className="absolute inset-y-0 left-0 rounded-full transition-all duration-300"
+                      style={{
+                        width: `${(stat.total / maxClassTotal) * 100}%`,
+                        backgroundColor: resolveClassColor(stat.color),
+                        opacity: stat.total === 0 ? 0 : hoveredClass === stat.id ? 1 : 0.85,
+                      }}
+                    />
+                  </div>
+                  <div className="w-6 text-right text-xs text-muted-foreground tabular-nums">
+                    {stat.total}
+                  </div>
+                </div>
+              </TooltipTrigger>
+              <TooltipContent sideOffset={8} className="max-w-[220px] rounded-md border-border/80 px-3 py-2.5">
+                {renderRosterTooltipContent(stat.name, resolveClassColor(stat.color), stat.players)}
+              </TooltipContent>
+            </UITooltip>
+          ))}
+        </div>
+      </GlowCard>
+
+      <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-2">
+        <h4 className="text-sm font-medium mb-2">{t.wishes.specs}</h4>
+        {specStats.length > 0 ? (
+          <div className="max-h-[260px] overflow-y-auto pr-1 space-y-1">
+            {specStats.map((stat) => (
+              <UITooltip key={stat.id} delayDuration={100}>
+                <TooltipTrigger asChild>
+                  <div className="flex cursor-pointer items-center gap-1.5 group">
+                    <span className="flex w-4 justify-center" style={{ color: resolveClassColor(stat.classColor) }}>
+                      {getRoleIcon(stat.role, "h-3 w-3")}
+                    </span>
+                    <span
+                      className="flex-1 text-xs font-medium truncate"
+                      style={{ color: resolveClassColor(stat.classColor) }}
+                    >
+                      {stat.specName}
+                    </span>
+                    <span className="text-xs text-muted-foreground tabular-nums">{stat.count}</span>
+                  </div>
+                </TooltipTrigger>
+                <TooltipContent sideOffset={8} className="max-w-[220px] rounded-md border-border/80 px-3 py-2.5">
+                  {renderRosterTooltipContent(stat.specName, resolveClassColor(stat.classColor), stat.players)}
+                </TooltipContent>
+              </UITooltip>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">{t.dashboard.noData}</p>
+        )}
+      </GlowCard>
+
+      <GlowCard surface="section" className="p-3 md:col-span-2 xl:col-span-4">
+        <div className="mb-2 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <h4 className="text-sm font-medium">{t.dashboard.armorTypes}</h4>
+          <Badge variant="outline" className="w-fit border-border/60 bg-muted/20 text-xs text-muted-foreground">
+            {t.dashboard.tokenRiskLevels[tokenRiskSummary.level]}
+          </Badge>
+        </div>
+        <p className="mb-2 text-xs text-muted-foreground">{tokenRiskDescription}</p>
+        {totalTokenWishes > 0 ? (
+          <div className="space-y-2">
+            {tokenStats.map(stat => (
+              <UITooltip key={stat.id} delayDuration={100}>
+                <TooltipTrigger asChild>
+                  <div className="cursor-pointer space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold" style={{ color: tokenTextColorMap[stat.id] }}>
+                        {stat.name}
+                      </span>
+                      <span className="text-xs text-muted-foreground ml-auto tabular-nums">
+                        {stat.total} ({Math.round((stat.total / totalTokenWishes) * 100)}%)
+                      </span>
+                    </div>
+                    <div className="h-1.5 bg-muted/30 rounded-full overflow-hidden">
+                      <div
+                        className="h-1.5 rounded-full transition-all duration-300"
+                        style={{
+                          width: `${(stat.total / maxTokenTotal) * 100}%`,
+                          backgroundImage: tokenGradientMap[stat.id],
+                        }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {stat.classes.map(cls => (
+                        <Badge
+                          key={cls.id}
+                          variant="outline"
+                          className="text-[10px] px-1.5 py-0"
+                          style={{
+                            color: resolveClassColor(cls.color),
+                            borderColor: resolveClassColor(cls.color),
+                          }}
+                        >
+                          {cls.name}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                </TooltipTrigger>
+                <TooltipContent sideOffset={8} className="max-w-[220px] rounded-md border-border/80 px-3 py-2.5">
+                  {renderRosterTooltipContent(stat.name, tokenTextColorMap[stat.id], stat.players)}
+                </TooltipContent>
+              </UITooltip>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">{t.dashboard.noData}</p>
+        )}
+      </GlowCard>
+
+      {showCompositionCoverage && (
+        <>
+          <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-6 2xl:col-span-2">
+            {renderCoverageList(t.dashboard.majorBuffs, compositionCoverageSections.majorBuffs, { required: true })}
+          </GlowCard>
+          <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-6 2xl:col-span-2">
+            {renderCoverageList(t.dashboard.majorDebuffs, compositionCoverageSections.majorDebuffs, { required: true })}
+          </GlowCard>
+          <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-6 2xl:col-span-2">
+            {renderCoverageList(t.dashboard.raidEssentials, compositionCoverageSections.raidEssentials, { required: true })}
+          </GlowCard>
+          <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-6 2xl:col-span-2">
+            {renderCoverageList(t.dashboard.raidEnhancements, compositionCoverageSections.raidEnhancements)}
+          </GlowCard>
+          <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-6 2xl:col-span-2">
+            {renderCoverageList(t.dashboard.controls, compositionCoverageSections.controls)}
+          </GlowCard>
+          <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-6 2xl:col-span-2">
+            {renderCoverageList(t.dashboard.enemyWeakening, compositionCoverageSections.enemyWeakening)}
+          </GlowCard>
+        </>
+      )}
+    </div>
+  );
   return (
     <TooltipProvider>
       <div className="space-y-4">
-        <div className="sticky top-[var(--app-header-height,0px)] z-20 -mx-2 border-y border-border/50 bg-background/85 px-2 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/70 sm:mx-0 sm:rounded-lg sm:border">
-          <FilterBar className="gap-3">
-            <Popover open={playersOpen} onOpenChange={setPlayersOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                size="sm"
-                className={cn(
-                  filterControlClassName,
-                  'gap-2',
-                  hasPlayersFilters ? activeFilterControlClassName : 'text-muted-foreground',
-                )}
-              >
-                <Users className="h-4 w-4" />
-                <span>{t.guild.members}</span>
-                {hasPlayersFilters && (
-                  <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-xs">
-                    {playersFilterCount}
-                  </Badge>
-                )}
-                <ChevronDown className="h-3.5 w-3.5 opacity-50" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-auto min-w-40 bg-card p-3" align="start">
-              <div className="space-y-3">
-                {renderRosterMemberSelector()}
-                <Separator />
-                <div>
-                  <h4 className="mb-2 text-sm font-medium">{t.dashboard.commitment}</h4>
-                  {renderFilterChoice<CommitmentFilter>({
-                    value: commitmentFilter,
-                    options: commitmentOptions,
-                    clearValue: 'all',
-                    onValueChange: setCommitmentFilter,
-                  })}
-                </div>
-                <Separator />
-                <div>
-                  <h4 className="mb-2 text-sm font-medium">{t.wishes.rosterDecision.title}</h4>
-                  {renderFilterChoice({
-                    value: rosterDecisionFilter,
-                    options: rosterDecisionOptions,
-                    clearValue: 'all',
-                    onValueChange: (v) => {
-                      setRosterDecisionFilterTouched(true);
-                      setRosterDecisionFilter(v);
-                    },
-                  })}
-                </div>
-              </div>
-            </PopoverContent>
-          </Popover>
-
-          <Popover open={wishesOpen} onOpenChange={setWishesOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                size="sm"
-                className={cn(
-                  filterControlClassName,
-                  'gap-2',
-                  hasWishesFilters ? activeFilterControlClassName : 'text-muted-foreground',
-                )}
-              >
-                <Hash className="h-4 w-4" />
-                <span>{s('dashboard.roster_filters.wishes_title')}</span>
-                {hasWishesFilters && (
-                  <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-xs">
-                    {wishesFilterCount}
-                  </Badge>
-                )}
-                <ChevronDown className="h-3.5 w-3.5 opacity-50" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-72 max-w-[calc(100vw-1rem)] bg-card p-3" align="start">
-              <div className="space-y-3">
-                <div>
-                  {renderFilterChoice({
-                    value: wishScopeFilter,
-                    options: [firstApprovedWishScopeOption],
-                    clearValue: '13',
-                    onValueChange: (v) => {
-                      setWishScopeFilterTouched(true);
-                      setWishScopeFilter(v);
-                    },
-                  })}
-                </div>
-                <Separator />
-                <div>
-                  <h4 className="mb-2 text-sm font-medium">{t.dashboard.wishRangeFilter}</h4>
-                  {renderFilterChoice({
-                    value: wishScopeFilter,
-                    options: wishRangeOptions,
-                    clearValue: '13',
-                    onValueChange: (v) => {
-                      setWishScopeFilterTouched(true);
-                      setWishScopeFilter(v);
-                    },
-                  })}
-                </div>
-                <Separator />
-                <div>
-                  <h4 className="mb-2 text-sm font-medium">{t.dashboard.validation}</h4>
-                  {renderFilterChoice({
-                    value: validationFilter,
-                    options: validationOptions,
-                    clearValue: 'all',
-                    onValueChange: (v) => {
-                      setValidationFilterTouched(true);
-                      setValidationFilter(v);
-                    },
-                  })}
-                </div>
-              </div>
-            </PopoverContent>
-          </Popover>
-
-          <Popover open={specsOpen} onOpenChange={setSpecsOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                size="sm"
-                className={cn(
-                  filterControlClassName,
-                  'gap-2',
-                  hasSpecsFilters ? activeFilterControlClassName : 'text-muted-foreground',
-                )}
-              >
-                <Target className="h-4 w-4" />
-                <span>{t.wishes.specs}</span>
-                {hasSpecsFilters && (
-                  <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-xs">
-                    {specsFilterCount}
-                  </Badge>
-                )}
-                <ChevronDown className="h-3.5 w-3.5 opacity-50" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-72 max-w-[calc(100vw-1rem)] bg-card p-3" align="start">
-              <div className="space-y-3">
-                <div>
-                  <h4 className="mb-2 text-sm font-medium">{t.dashboard.specializationScope}</h4>
-                  {renderFilterChoice<SpecScopeFilter>({
-                    value: specScopeFilter,
-                    options: specScopeOptions,
-                    onValueChange: setSpecScopeFilter,
-                  })}
-                </div>
-                <Separator />
-                <div>
-                  <h4 className="mb-2 text-sm font-medium">{s('dashboard.roster_filters.roles_title')}</h4>
-                  {renderFilterChoice<RoleFilter>({
-                    value: roleFilter,
-                    options: roleOptions,
-                    clearValue: 'all',
-                    onValueChange: setRoleFilter,
-                  })}
-                </div>
-                <Separator />
-                <div>
-                  <h4 className="mb-2 text-sm font-medium">{t.dashboard.range}</h4>
-                  {renderFilterChoice<RangeFilter>({
-                    value: rangeFilter,
-                    options: rangeOptions,
-                    clearValue: 'all',
-                    onValueChange: setRangeFilter,
-                  })}
-                </div>
-              </div>
-            </PopoverContent>
-          </Popover>
-
-          </FilterBar>
-
-          <div className="mt-3 flex flex-col gap-3 border-t border-border/40 pt-3 text-sm text-muted-foreground lg:flex-row lg:items-start">
-            <div className="flex min-w-0 flex-1 flex-col gap-2">
-              <div className="flex items-center gap-2">
-                <Filter className="h-4 w-4 shrink-0 text-primary" />
-                <span className="font-medium text-foreground">{t.dashboard.activeAnalysisScope}</span>
-              </div>
-              <div className="flex min-w-0 flex-wrap gap-1.5">
-                {activeFilterItems.map((item) => (
-                  <Badge
-                    key={item}
-                    variant="outline"
-                    className="max-w-full border-border/60 bg-muted/15 px-2 py-0.5 text-xs font-medium text-muted-foreground"
-                  >
-                    <span className="min-w-0 truncate">{item}</span>
-                  </Badge>
-                ))}
-              </div>
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={resetAnalyticsFilters}
-              className="self-start lg:self-center"
-            >
-              {t.common.reset}
-            </Button>
-          </div>
-        </div>
+        {renderFilters()}
 
         {missingClasses.length > 0 && (
           <section className="grid gap-3 xl:grid-cols-3">
@@ -1643,309 +1944,7 @@ export const RosterAnalytics = ({
           </section>
         )}
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-12">
-          <section className="min-w-0 md:col-span-2 xl:col-span-12">
-            <div className="grid grid-cols-2 gap-2 min-[440px]:grid-cols-4 lg:grid-cols-7">
-              {compositionKpis.map(kpi => (
-                <div
-                  key={kpi.key}
-                  className="grid min-h-[64px] min-w-0 grid-cols-[44px_minmax(0,1fr)] overflow-hidden rounded-lg border shadow-sm shadow-background/30"
-                  style={{
-                    borderColor: `color-mix(in srgb, ${kpi.color} 48%, transparent)`,
-                    backgroundImage: `linear-gradient(135deg, color-mix(in srgb, ${kpi.color} 15%, transparent), color-mix(in srgb, ${kpi.color} 6%, transparent))`,
-                  }}
-                >
-                  <div
-                    className="flex items-center justify-center border-r [&_svg]:h-5 [&_svg]:w-5"
-                    style={{
-                      borderColor: `color-mix(in srgb, ${kpi.color} 28%, transparent)`,
-                      backgroundColor: `color-mix(in srgb, ${kpi.color} 13%, transparent)`,
-                      color: kpi.color,
-                    }}
-                  >
-                    {kpi.icon}
-                  </div>
-                  <div className="flex min-w-0 flex-col justify-center px-3 py-2">
-                    <span className="min-w-0 truncate text-xs font-semibold leading-tight">
-                      {kpi.label}
-                    </span>
-                    <div
-                      className="mt-1 text-3xl font-extrabold leading-none tracking-tight tabular-nums"
-                      style={{
-                        color: kpi.color,
-                        textShadow: `0 0 18px color-mix(in srgb, ${kpi.color} 22%, transparent)`,
-                      }}
-                    >
-                      {kpi.value}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-3">
-            <div className="flex h-full min-h-[260px] flex-col">
-              <div className="flex min-w-0 flex-1 flex-col">
-                <h5 className="mb-2 text-xs font-semibold text-muted-foreground">{t.dashboard.rangeBalance}</h5>
-                {totalRange > 0 ? (
-                  <div className="relative flex flex-1 items-center justify-center py-2">
-                    {rangePieData.map(stat => {
-                      const isMelee = stat.key === 'melee';
-                      const positionClass = isMelee
-                        ? 'left-[calc(50%+6rem)] top-[31%] items-start text-left'
-                        : 'right-[calc(50%+6rem)] top-[69%] items-end text-right';
-                      const lineClass = isMelee
-                        ? 'right-full mr-2 bg-gradient-to-l from-current to-transparent'
-                        : 'left-full ml-2 bg-gradient-to-r from-current to-transparent';
-
-                      return (
-                        <UITooltip key={stat.key} delayDuration={100}>
-                          <TooltipTrigger asChild>
-                            <div
-                              className={`absolute z-10 flex -translate-y-1/2 cursor-help flex-col gap-1 ${positionClass}`}
-                              style={{ color: stat.color }}
-                            >
-                              <div className={`absolute top-1/2 h-px w-4 -translate-y-1/2 opacity-70 ${lineClass}`} />
-                              <div className="flex items-center gap-1.5 text-xs font-semibold">
-                                {isMelee && <div className="h-2 w-2 rounded-full" style={{ backgroundColor: stat.color }} />}
-                                {isMelee ? (
-                                  <Swords className="h-3.5 w-3.5" />
-                                ) : (
-                                  <Crosshair className="h-3.5 w-3.5" />
-                                )}
-                                <span className="max-w-20 truncate">{stat.name}</span>
-                                {!isMelee && <div className="h-2 w-2 rounded-full" style={{ backgroundColor: stat.color }} />}
-                              </div>
-                              <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
-                                {stat.value} ({Math.round((stat.value / totalRange) * 100)}%)
-                              </span>
-                            </div>
-                          </TooltipTrigger>
-                          <TooltipContent sideOffset={8} className="max-w-[320px] rounded-md border-border/80 px-3 py-2.5">
-                            {renderRosterTooltipContent(stat.name, stat.color, stat.players, { maxPlayers: null })}
-                          </TooltipContent>
-                        </UITooltip>
-                      );
-                    })}
-
-                    <div className="flex flex-1 items-center justify-center">
-                      <UITooltip open={!!hoveredRangeStat} delayDuration={40}>
-                        <TooltipTrigger asChild>
-                          <div
-                            className="h-48 w-48 shrink-0 cursor-help"
-                            onMouseLeave={() => setHoveredRangeKey(null)}
-                          >
-                            <ResponsiveContainer width="100%" height="100%">
-                              <PieChart>
-                                <Pie
-                                  data={rangePieData}
-                                  cx="50%"
-                                  cy="50%"
-                                  innerRadius={42}
-                                  outerRadius={82}
-                                  dataKey="value"
-                                  stroke="none"
-                                >
-                                  {rangePieData.map((entry, index) => (
-                                    <Cell
-                                      key={`cell-${index}`}
-                                      fill={entry.color}
-                                      className="outline-none transition-opacity hover:opacity-90"
-                                      onMouseEnter={() => setHoveredRangeKey(entry.key)}
-                                    />
-                                  ))}
-                                </Pie>
-                              </PieChart>
-                            </ResponsiveContainer>
-                          </div>
-                        </TooltipTrigger>
-                        {hoveredRangeStat && (
-                          <TooltipContent sideOffset={10} className="max-w-[320px] rounded-md border-border/80 px-3 py-2.5">
-                            {renderRosterTooltipContent(
-                              hoveredRangeStat.name,
-                              hoveredRangeStat.color,
-                              hoveredRangeStat.players,
-                              { maxPlayers: null },
-                            )}
-                          </TooltipContent>
-                        )}
-                      </UITooltip>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-center text-xs text-muted-foreground">{t.dashboard.noData}</p>
-                )}
-              </div>
-            </div>
-          </GlowCard>
-
-          <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-3">
-            <h4 className="text-sm font-medium mb-2">{t.dashboard.classes}</h4>
-            <div className="max-h-[260px] overflow-y-auto pr-1 space-y-1">
-              {classStats.map((stat) => (
-                <UITooltip key={stat.id} delayDuration={100}>
-                  <TooltipTrigger asChild>
-                    <div 
-                      className="flex items-center gap-2 cursor-pointer group break-inside-avoid"
-                      onMouseEnter={() => setHoveredClass(stat.id)}
-                      onMouseLeave={() => setHoveredClass(null)}
-                    >
-                      <div 
-                        className="w-20 text-xs font-medium truncate transition-all duration-200"
-                        style={{ color: resolveClassColor(stat.color) }}
-                      >
-                        {stat.name}
-                      </div>
-                      <div className="flex-1 h-3.5 bg-muted/30 rounded-full overflow-hidden relative">
-                        <div
-                          className="absolute inset-y-0 left-0 rounded-full transition-all duration-300"
-                          style={{ 
-                            width: `${(stat.total / maxClassTotal) * 100}%`,
-                            backgroundColor: resolveClassColor(stat.color),
-                            opacity: stat.total === 0 ? 0 : hoveredClass === stat.id ? 1 : 0.85,
-                          }}
-                        />
-                      </div>
-                      <div className="w-6 text-right text-xs text-muted-foreground tabular-nums">
-                        {stat.total}
-                      </div>
-                    </div>
-                  </TooltipTrigger>
-                  <TooltipContent sideOffset={8} className="max-w-[220px] rounded-md border-border/80 px-3 py-2.5">
-                    {renderRosterTooltipContent(stat.name, resolveClassColor(stat.color), stat.players)}
-                  </TooltipContent>
-                </UITooltip>
-              ))}
-            </div>
-          </GlowCard>
-
-          <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-2">
-            <h4 className="text-sm font-medium mb-2">{t.wishes.specs}</h4>
-            {specStats.length > 0 ? (
-              <div className="max-h-[260px] overflow-y-auto pr-1 space-y-1">
-                {specStats.map((stat) => (
-                  <UITooltip key={stat.id} delayDuration={100}>
-                    <TooltipTrigger asChild>
-                      <div className="flex cursor-pointer items-center gap-1.5 group">
-                        <span className="flex w-4 justify-center" style={{ color: resolveClassColor(stat.classColor) }}>
-                          {getRoleIcon(stat.role, "h-3 w-3")}
-                        </span>
-                        <span 
-                          className="flex-1 text-xs font-medium truncate"
-                          style={{ color: resolveClassColor(stat.classColor) }}
-                        >
-                          {stat.specName}
-                        </span>
-                        <span className="text-xs text-muted-foreground tabular-nums">{stat.count}</span>
-                      </div>
-                    </TooltipTrigger>
-                    <TooltipContent sideOffset={8} className="max-w-[220px] rounded-md border-border/80 px-3 py-2.5">
-                      {renderRosterTooltipContent(stat.specName, resolveClassColor(stat.classColor), stat.players)}
-                    </TooltipContent>
-                  </UITooltip>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">{t.dashboard.noData}</p>
-            )}
-          </GlowCard>
-
-          <GlowCard surface="section" className="p-3 md:col-span-2 xl:col-span-4">
-            <div className="mb-2 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-              <h4 className="text-sm font-medium">{t.dashboard.armorTypes}</h4>
-              <Badge variant="outline" className="w-fit border-border/60 bg-muted/20 text-xs text-muted-foreground">
-                {t.dashboard.tokenRiskLevels[tokenRiskSummary.level]}
-              </Badge>
-            </div>
-            <p className="mb-2 text-xs text-muted-foreground">{tokenRiskDescription}</p>
-            {totalTokenWishes > 0 ? (
-              <div className="space-y-2">
-                {tokenStats.map(stat => (
-                  <UITooltip key={stat.id} delayDuration={100}>
-                    <TooltipTrigger asChild>
-                      <div className="cursor-pointer space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold" style={{ color: tokenTextColorMap[stat.id] }}>
-                            {stat.name}
-                          </span>
-                          <span className="text-xs text-muted-foreground ml-auto tabular-nums">
-                            {stat.total} ({Math.round((stat.total / totalTokenWishes) * 100)}%)
-                          </span>
-                        </div>
-                        <div className="h-1.5 bg-muted/30 rounded-full overflow-hidden">
-                          <div
-                            className="h-1.5 rounded-full transition-all duration-300"
-                            style={{
-                              width: `${(stat.total / maxTokenTotal) * 100}%`,
-                              backgroundImage: tokenGradientMap[stat.id],
-                            }}
-                          />
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {stat.classes.map(cls => (
-                            <Badge
-                              key={cls.id}
-                              variant="outline"
-                              className="text-[10px] px-1.5 py-0"
-                              style={{
-                                color: resolveClassColor(cls.color),
-                                borderColor: resolveClassColor(cls.color),
-                              }}
-                            >
-                              {cls.name}
-                            </Badge>
-                          ))}
-                        </div>
-                      </div>
-                    </TooltipTrigger>
-                    <TooltipContent sideOffset={8} className="max-w-[220px] rounded-md border-border/80 px-3 py-2.5">
-                      {renderRosterTooltipContent(stat.name, tokenTextColorMap[stat.id], stat.players)}
-                    </TooltipContent>
-                  </UITooltip>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">{t.dashboard.noData}</p>
-            )}
-          </GlowCard>
-
-          {showCompositionCoverage && (
-            <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-6 2xl:col-span-2">
-              {renderCoverageList(t.dashboard.majorBuffs, compositionCoverageSections.majorBuffs, { required: true })}
-            </GlowCard>
-          )}
-
-          {showCompositionCoverage && (
-            <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-6 2xl:col-span-2">
-              {renderCoverageList(t.dashboard.majorDebuffs, compositionCoverageSections.majorDebuffs, { required: true })}
-            </GlowCard>
-          )}
-
-          {showCompositionCoverage && (
-            <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-6 2xl:col-span-2">
-              {renderCoverageList(t.dashboard.raidEssentials, compositionCoverageSections.raidEssentials, { required: true })}
-            </GlowCard>
-          )}
-
-          {showCompositionCoverage && (
-            <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-6 2xl:col-span-2">
-              {renderCoverageList(t.dashboard.raidEnhancements, compositionCoverageSections.raidEnhancements)}
-            </GlowCard>
-          )}
-
-          {showCompositionCoverage && (
-            <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-6 2xl:col-span-2">
-              {renderCoverageList(t.dashboard.controls, compositionCoverageSections.controls)}
-            </GlowCard>
-          )}
-
-          {showCompositionCoverage && (
-            <GlowCard surface="section" className="p-3 md:col-span-1 xl:col-span-6 2xl:col-span-2">
-              {renderCoverageList(t.dashboard.enemyWeakening, compositionCoverageSections.enemyWeakening)}
-            </GlowCard>
-          )}
-        </div>
+        {renderComposition()}
       </div>
     </TooltipProvider>
   );

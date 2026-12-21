@@ -327,7 +327,7 @@ const Profile = () => {
                 <h2 className="text-3xl font-semibold text-foreground">
                   {ui.welcomeTitle}
                 </h2>
-                {profile?.battletag && (
+                {profile.battletag && (
                   <p className="text-lg text-muted-foreground leading-relaxed max-w-md">
                     {interpolateMessage(ui.connectedAs, { battletag: profile.battletag })}
                   </p>
@@ -344,7 +344,7 @@ const Profile = () => {
                 <h1 className="text-xl font-semibold text-foreground">
                   {ui.welcomeTitle}
                 </h1>
-                {profile?.battletag && (
+                {profile.battletag && (
                   <p className="mx-auto mt-2 max-w-[18rem] text-sm leading-relaxed text-muted-foreground">
                     {interpolateMessage(ui.connectedAs, { battletag: profile.battletag })}
                   </p>
@@ -478,7 +478,7 @@ const Profile = () => {
                 </div>
               </div>
 
-              {profile?.battletag && (
+              {profile.battletag && (
                 <div className="grid gap-3 border-b border-border/45 py-3 md:grid-cols-[160px_minmax(0,1fr)] md:items-start">
                   <Label className="flex items-center gap-2 pt-1 text-sm text-foreground">
                     <Shield className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.5} />
@@ -603,14 +603,14 @@ const Profile = () => {
                         </ul>
                         <div className="pt-2">
                           <Label htmlFor="confirm-delete" className="text-foreground text-sm">
-                            {interpolateMessage(t.profile.deletion.typeToConfirm, { username: profile?.username || '' })}
+                            {interpolateMessage(t.profile.deletion.typeToConfirm, { username: profile.username || '' })}
                           </Label>
                           <Input
                             id="confirm-delete"
                             value={deleteConfirmText}
                             onChange={(e) => setDeleteConfirmText(e.target.value)}
                             className="mt-2 cosmic-input"
-                            placeholder={profile?.username || ''}
+                            placeholder={profile.username || ''}
                           />
                         </div>
                       </AlertDialogDescription>
@@ -622,7 +622,7 @@ const Profile = () => {
                       <Button
                         variant="destructive"
                         onClick={handleRequestDeletion}
-                        disabled={deleteConfirmText !== profile?.username || requestingDeletion}
+                        disabled={deleteConfirmText !== profile.username || requestingDeletion}
                       >
                         {requestingDeletion && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                         {t.profile.deletion.confirmDeletion}
@@ -641,7 +641,7 @@ const Profile = () => {
                 <div className="mb-3 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-primary to-secondary">
                   {uploadingAvatar ? (
                     <Loader2 className="h-10 w-10 text-white animate-spin" />
-                  ) : profile?.avatar_url ? (
+                  ) : profile.avatar_url ? (
                     <img src={profile.avatar_url} alt={ui.avatarAlt} className="w-full h-full object-cover" />
                   ) : (
                     <User className="h-12 w-12 text-white" strokeWidth={1.5} />
@@ -666,7 +666,7 @@ const Profile = () => {
                     {t.profile.uploadAvatar}
                   </Label>
                   
-                  {profile?.avatar_url && (
+                  {profile.avatar_url && (
                     <Button
                       type="button"
                       variant="outline"

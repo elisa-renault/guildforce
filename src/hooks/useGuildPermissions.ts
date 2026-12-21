@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
-import { supabase } from '@/integrations/supabase/client';
-import { useToast } from '@/hooks/use-toast';
+
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useToast } from '@/hooks/use-toast';
 import { useGuildRankLabels } from '@/hooks/useGuildRankLabels';
 import { resolveSemanticMessage } from '@/i18n/semantic';
-import { formatRankLabel } from '@/lib/rankLabel';
+import { supabase } from '@/integrations/supabase/client';
 import { toNormalizedRealmSlug } from '@/lib/guildDiscovery';
+import { formatRankLabel } from '@/lib/rankLabel';
 
 export type PermissionType = 
   | 'manage_wishes' 

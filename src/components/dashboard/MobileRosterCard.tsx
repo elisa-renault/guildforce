@@ -1,15 +1,11 @@
-import { Badge } from '@/components/ui/badge';
+import { CheckCircle2, XCircle, Pencil, Shield, Heart, Sword, Swords, Crosshair, MessageSquare, Lock, Unlock, MoreVertical, Loader2, Trash2, UserPlus, History, UserCheck, UserMinus, UserX, Armchair, Clock } from 'lucide-react';
+
+import { RosterDecisionToggle } from './RosterDecisionToggle';
+import { WishValidationBadge } from './WishValidationBadge';
+
 import { CosmicButton } from '@/components/CosmicButton';
 import { GlowCard } from '@/components/GlowCard';
-import { CheckCircle2, XCircle, Pencil, Shield, Heart, Sword, Swords, Crosshair, MessageSquare, Lock, Unlock, MoreVertical, Loader2, Trash2, UserPlus, History, UserCheck, UserMinus, UserX, Armchair, Clock } from 'lucide-react';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { getClassById, getLocalizedClassName, getLocalizedSpecName, getSpecById } from '@/data/wowClasses';
-import { MemberWish, RosterSelectionStatus, WishChoice, ValidationStatus } from '@/types/guild';
-import { WishValidationBadge } from './WishValidationBadge';
-import { RosterDecisionToggle } from './RosterDecisionToggle';
-import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
-import { commitmentBadgeClass } from '@/lib/design-tokens';
-import { cn } from '@/lib/utils';
+import { Badge } from '@/components/ui/badge';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,6 +13,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { getClassById, getLocalizedClassName, getLocalizedSpecName, getSpecById } from '@/data/wowClasses';
+import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
+import { commitmentBadgeClass } from '@/lib/design-tokens';
+import { cn } from '@/lib/utils';
+import { MemberWish, RosterSelectionStatus, WishChoice, ValidationStatus } from '@/types/guild';
 
 interface MobileRosterCardProps {
   member: MemberWish;
@@ -182,7 +184,7 @@ export const MobileRosterCard = ({
   const extraWishesCount = Math.max(filledWishes.length - 1, 0);
   const memberLocked = Boolean(member.wishes_locked);
   const effectiveLocked = isRosterLocked || memberLocked;
-  const actionItems = [
+  const getActionItems = () => [
     ...(canManageWishes && onViewHistory && member.seasonMemberId ? [{
       key: 'history',
       label: t.wishes.memberDetail.history,
@@ -216,7 +218,8 @@ export const MobileRosterCard = ({
       disabled: effectiveLocked,
     }] : []),
   ];
-  const statusBadge = (
+  const actionItems = getActionItems();
+  const renderStatusBadge = () => (
     <Badge
       variant="outline"
       className={cn(
@@ -331,7 +334,7 @@ export const MobileRosterCard = ({
       </div>
 
       <div className="mt-2 flex items-center gap-2">
-        {statusBadge}
+        {renderStatusBadge()}
         {canManageWishes && onSelectionStatusChange ? (
           <RosterDecisionToggle
             value={member.selectionStatus || 'undecided'}

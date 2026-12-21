@@ -1,34 +1,4 @@
-import { useState, useEffect } from 'react';
-import log from '@/lib/logger';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { useAuth } from '@/contexts/AuthContext';
-import { useNavigate } from 'react-router-dom';
-import { supabase } from '@/integrations/supabase/client';
-import { BattleNetRegion, getRegionLabel } from '@/lib/battlenetOAuth';
-import { GlowCard } from '@/components/GlowCard';
-import { Button } from '@/components/ui/button';
-import { FilterSearchField } from '@/components/ui/filter-controls';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Badge } from '@/components/ui/badge';
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { 
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -39,12 +9,43 @@ import {
   ShieldCheck,
   Loader2
 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+
+import { GlowCard } from '@/components/GlowCard';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { FilterSearchField } from '@/components/ui/filter-controls';
 import { toast } from '@/components/ui/sonner';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { useIsAdmin } from '@/hooks/useAdmin';
 import { formatDateTimeLocalized, formatPluralMessage, interpolateMessage } from '@/i18n/format';
 import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
+import { supabase } from '@/integrations/supabase/client';
 import { canImpersonateUser, type ImpersonationTargetSummary } from '@/lib/adminImpersonation';
+import { BattleNetRegion, getRegionLabel } from '@/lib/battlenetOAuth';
+import log from '@/lib/logger';
 import { getPostHogPersonLabel } from '@/lib/posthogPersonLabel';
-import { useIsAdmin } from '@/hooks/useAdmin';
 
 type AppRole = 'admin' | 'moderator' | 'user';
 type SortDirection = 'asc' | 'desc';
@@ -104,7 +105,8 @@ export function UserManager() {
     return 'asc';
   };
 
-  const fetchUsers = async () => {
+  const fetchErrorMessage = s('admin.user_manager.toast.fetch_error');
+  const fetchUsers = useCallback(async () => {
     setLoading(true);
     try {
       // Determine if we can sort server-side (only for db columns, not computed like region/roles)
@@ -219,15 +221,15 @@ export function UserManager() {
       setUsers(usersWithData);
     } catch (error) {
       log.error('Error fetching users:', error);
-      toast.error(s('admin.user_manager.toast.fetch_error'));
+      toast.error(fetchErrorMessage);
     } finally {
       setLoading(false);
     }
-  };
+  }, [currentPage, searchQuery, sortDirection, sortKey, fetchErrorMessage]);
 
   useEffect(() => {
     fetchUsers();
-  }, [currentPage, searchQuery, sortDirection, sortKey]);
+  }, [fetchUsers]);
 
   const handleSearch = (value: string) => {
     setSearchQuery(value);
@@ -348,23 +350,10 @@ export function UserManager() {
       .join(' ');
   };
 
-  const formatMainCharacter = (value: string | null) => {
-    if (!value) return '-';
-    if (!value.includes('-')) return value;
-    const [name, ...serverParts] = value.split('-');
-    if (serverParts.length === 0) return value;
-    const server = formatServerName(serverParts.join('-'));
-    return `${name} — ${server}`;
+  const ariaSort = (key: SortKey) => {
+    if (key !== sortKey) return 'none';
+    return sortDirection === 'asc' ? 'ascending' : 'descending';
   };
-
-  const getRolesLabel = (roles: AppRole[]) => {
-    if (roles.includes('admin')) return 'admin';
-    if (roles.includes('moderator')) return 'moderator';
-    return '';
-  };
-
-  // Sorting is now handled in fetchUsers (server-side for db columns, client-side for computed columns)
-  // No need for additional client-side sorting here
 
   const sortIcon = (key: SortKey) => {
     if (key !== sortKey) {
@@ -373,6 +362,62 @@ export function UserManager() {
     return sortDirection === 'asc'
       ? <ArrowUp className="h-3.5 w-3.5 text-primary" />
       : <ArrowDown className="h-3.5 w-3.5 text-primary" />;
+  };
+
+  const renderUserActions = (user: UserWithRoles) => {
+    const pendingRole = togglingRole?.userId === user.id ? togglingRole.role : null;
+    return (
+      <div className="flex items-center justify-end gap-1">
+        <Button
+          variant={user.roles.includes('moderator') ? 'secondary' : 'outline'}
+          size="sm"
+          className="h-7 text-xs gap-1"
+          onClick={() => toggleRole(user.id, 'moderator')}
+          disabled={pendingRole !== null}
+        >
+          {pendingRole === 'moderator' ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <ShieldCheck className="h-3 w-3" />
+          )}
+          Mod
+        </Button>
+        <Button
+          variant={user.roles.includes('admin') ? 'secondary' : 'outline'}
+          size="sm"
+          className="h-7 text-xs gap-1"
+          onClick={() => toggleRole(user.id, 'admin')}
+          disabled={pendingRole !== null || user.id === currentUser?.id}
+        >
+          {pendingRole === 'admin' ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <Crown className="h-3 w-3" />
+          )}
+          {t.common.admin}
+        </Button>
+        {isAdmin && canImpersonateUser({
+          currentUserId: currentUser?.id,
+          targetUserId: user.id,
+          targetRoles: user.roles,
+          isImpersonating,
+        }) && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 text-xs"
+            onClick={() => setImpersonationTarget({ id: user.id, username: user.username || null })}
+            disabled={impersonatingUserId === user.id}
+          >
+            {impersonatingUserId === user.id ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              s('admin.user_manager.impersonate')
+            )}
+          </Button>
+        )}
+      </div>
+    );
   };
 
   const headerButtonClass =
@@ -406,7 +451,7 @@ export function UserManager() {
                   type="button"
                   onClick={() => handleSort('username')}
                   className={headerButtonClass}
-                  aria-sort={sortKey === 'username' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
+                  aria-sort={ariaSort('username')}
                 >
                   {s('admin.user_manager.table.username')}
                   {sortIcon('username')}
@@ -417,7 +462,7 @@ export function UserManager() {
                   type="button"
                   onClick={() => handleSort('battletag')}
                   className={headerButtonClass}
-                  aria-sort={sortKey === 'battletag' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
+                  aria-sort={ariaSort('battletag')}
                 >
                   {s('admin.user_manager.table.battletag')}
                   {sortIcon('battletag')}
@@ -428,7 +473,7 @@ export function UserManager() {
                   type="button"
                   onClick={() => handleSort('region')}
                   className={headerButtonClass}
-                  aria-sort={sortKey === 'region' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
+                  aria-sort={ariaSort('region')}
                 >
                   {s('admin.user_manager.table.region')}
                   {sortIcon('region')}
@@ -439,7 +484,7 @@ export function UserManager() {
                   type="button"
                   onClick={() => handleSort('created_at')}
                   className={headerButtonClass}
-                  aria-sort={sortKey === 'created_at' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
+                  aria-sort={ariaSort('created_at')}
                 >
                   {s('admin.user_manager.table.created_at')}
                   {sortIcon('created_at')}
@@ -450,7 +495,7 @@ export function UserManager() {
                   type="button"
                   onClick={() => handleSort('updated_at')}
                   className={headerButtonClass}
-                  aria-sort={sortKey === 'updated_at' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
+                  aria-sort={ariaSort('updated_at')}
                 >
                   {s('admin.user_manager.table.updated_at')}
                   {sortIcon('updated_at')}
@@ -461,7 +506,7 @@ export function UserManager() {
                   type="button"
                   onClick={() => handleSort('preferred_language')}
                   className={headerButtonClass}
-                  aria-sort={sortKey === 'preferred_language' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
+                  aria-sort={ariaSort('preferred_language')}
                 >
                   {s('admin.user_manager.table.language')}
                   {sortIcon('preferred_language')}
@@ -472,7 +517,7 @@ export function UserManager() {
                   type="button"
                   onClick={() => handleSort('main_character_name')}
                   className={headerButtonClass}
-                  aria-sort={sortKey === 'main_character_name' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
+                  aria-sort={ariaSort('main_character_name')}
                 >
                   {s('admin.user_manager.table.main_character')}
                   {sortIcon('main_character_name')}
@@ -483,7 +528,7 @@ export function UserManager() {
                   type="button"
                   onClick={() => handleSort('roles')}
                   className={headerButtonClass}
-                  aria-sort={sortKey === 'roles' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
+                  aria-sort={ariaSort('roles')}
                 >
                   {s('admin.user_manager.table.roles')}
                   {sortIcon('roles')}
@@ -582,56 +627,7 @@ export function UserManager() {
                     </div>
                   </TableCell>
                   <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      <Button
-                        variant={user.roles.includes('moderator') ? 'secondary' : 'outline'}
-                        size="sm"
-                        className="h-7 text-xs gap-1"
-                        onClick={() => toggleRole(user.id, 'moderator')}
-                        disabled={togglingRole?.userId === user.id}
-                      >
-                        {togglingRole?.userId === user.id && togglingRole?.role === 'moderator' ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <ShieldCheck className="h-3 w-3" />
-                        )}
-                        Mod
-                      </Button>
-                      <Button
-                        variant={user.roles.includes('admin') ? 'secondary' : 'outline'}
-                        size="sm"
-                        className="h-7 text-xs gap-1"
-                        onClick={() => toggleRole(user.id, 'admin')}
-                        disabled={togglingRole?.userId === user.id || user.id === currentUser?.id}
-                      >
-                        {togglingRole?.userId === user.id && togglingRole?.role === 'admin' ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Crown className="h-3 w-3" />
-                        )}
-                        {t.common.admin}
-                      </Button>
-                      {isAdmin && canImpersonateUser({
-                        currentUserId: currentUser?.id,
-                        targetUserId: user.id,
-                        targetRoles: user.roles,
-                        isImpersonating,
-                      }) && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs"
-                          onClick={() => setImpersonationTarget({ id: user.id, username: user.username || null })}
-                          disabled={impersonatingUserId === user.id}
-                        >
-                          {impersonatingUserId === user.id ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            s('admin.user_manager.impersonate')
-                          )}
-                        </Button>
-                      )}
-                    </div>
+                      {renderUserActions(user)}
                   </TableCell>
                 </TableRow>
               ))

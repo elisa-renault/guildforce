@@ -1,33 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
-import log from '@/lib/logger';
-import { supabase } from '@/integrations/supabase/client';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { useAuth } from '@/contexts/AuthContext';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Textarea } from '@/components/ui/textarea';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { toast } from '@/components/ui/sonner';
 import { format } from 'date-fns';
-import { DATE_LOCALE_BY_LANGUAGE } from '@/lib/dateLocale';
-import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
 import {
   Bug,
   AlertTriangle,
@@ -43,7 +14,38 @@ import {
   Trash2,
   RefreshCw
 } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+
 import type { Json } from '@/integrations/supabase/types';
+
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { toast } from '@/components/ui/sonner';
+import { Textarea } from '@/components/ui/textarea';
+import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
+import { supabase } from '@/integrations/supabase/client';
+import { DATE_LOCALE_BY_LANGUAGE } from '@/lib/dateLocale';
+import log from '@/lib/logger';
 
 interface BugReport {
   id: string;
@@ -226,6 +228,185 @@ export function BugReportsManager() {
   };
 
   const openBugsCount = reports.filter(r => r.status === 'open').length;
+  const renderReportDetails = (selectedReport: BugReport) => (
+    <ScrollArea className="max-h-[60vh] pr-4">
+      <div className="space-y-4">
+        {/* Description */}
+        <div>
+          <Label className="text-muted-foreground">{t.bugReport.descriptionField}</Label>
+          <p className="mt-1 whitespace-pre-wrap">{selectedReport.description}</p>
+        </div>
+
+        {/* Metadata */}
+        <div className="grid grid-cols-2 gap-4 text-sm">
+          <div>
+            <Label className="text-muted-foreground">{t.bugReport.admin.reporter}</Label>
+            <p className="mt-1">{selectedReport.reporter?.username || t.bugReport.anonymous}</p>
+          </div>
+          <div>
+            <Label className="text-muted-foreground">{t.bugReport.admin.createdAt}</Label>
+            <p className="mt-1">{format(new Date(selectedReport.created_at), 'PPp', { locale: dateLocale })}</p>
+          </div>
+          {selectedReport.current_url && (
+            <div className="col-span-2">
+              <Label className="text-muted-foreground">{s('admin.bug_reports.url_label')}</Label>
+              <p className="mt-1 truncate text-xs font-mono">{selectedReport.current_url}</p>
+            </div>
+          )}
+        </div>
+
+        {/* Console Logs */}
+        {Array.isArray(selectedReport.console_logs) && selectedReport.console_logs.length > 0 && (
+          <Collapsible>
+            <CollapsibleTrigger asChild>
+              <Button variant="outline" className="w-full justify-between">
+                <span className="flex items-center gap-2">
+                  <Terminal className="h-4 w-4" />
+                  {t.bugReport.admin.consoleLogs} ({selectedReport.console_logs.length})
+                </span>
+                <ChevronDown className="h-4 w-4" />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="mt-2">
+              <div className="rounded-md bg-muted/50 p-3 font-mono text-xs max-h-48 overflow-auto space-y-1">
+                {selectedReport.console_logs.map((log: unknown, idx: number) => {
+                  if (typeof log !== 'object' || log === null) return null;
+                  const typedLog = log as { level: string; message: string; timestamp: string };
+                  return (
+                    <div key={idx} className={typedLog.level === 'error' ? 'text-status-error' : 'text-status-warning'}>
+                      [{typedLog.level.toUpperCase()}] {typedLog.message}
+                    </div>
+                  );
+                })}
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        )}
+
+        {/* Browser Info */}
+        {selectedReport.browser_info && typeof selectedReport.browser_info === 'object' && (
+          <Collapsible>
+            <CollapsibleTrigger asChild>
+              <Button variant="outline" className="w-full justify-between">
+                <span className="flex items-center gap-2">
+                  <Monitor className="h-4 w-4" />
+                  {t.bugReport.admin.browserInfo}
+                </span>
+                <ChevronDown className="h-4 w-4" />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="mt-2">
+              <div className="rounded-md bg-muted/50 p-3 text-xs space-y-1">
+                {Object.entries(selectedReport.browser_info as Record<string, unknown>).map(([key, value]) => (
+                  <div key={key} className="flex justify-between">
+                    <span className="text-muted-foreground">{key}:</span>
+                    <span className="truncate max-w-[200px]">{String(value)}</span>
+                  </div>
+                ))}
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        )}
+
+        {/* User Context */}
+        {selectedReport.user_context && typeof selectedReport.user_context === 'object' && (
+          <Collapsible>
+            <CollapsibleTrigger asChild>
+              <Button variant="outline" className="w-full justify-between">
+                <span className="flex items-center gap-2">
+                  <User className="h-4 w-4" />
+                  {t.bugReport.admin.userContext}
+                </span>
+                <ChevronDown className="h-4 w-4" />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="mt-2">
+              <div className="rounded-md bg-muted/50 p-3 text-xs space-y-1">
+                {Object.entries(selectedReport.user_context as Record<string, unknown>).map(([key, value]) => (
+                  <div key={key} className="flex justify-between">
+                    <span className="text-muted-foreground">{key}:</span>
+                    <span>{String(value)}</span>
+                  </div>
+                ))}
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        )}
+
+        {/* Resolution */}
+        {selectedReport.resolved_at && (
+          <div className="rounded-md bg-status-success/10 border border-status-success/20 p-3">
+            <div className="flex items-center gap-2 text-status-success mb-2">
+              <CheckCircle className="h-4 w-4" />
+              <span className="font-medium">{t.bugReport.admin.resolvedBy}: {selectedReport.resolver?.username}</span>
+            </div>
+            {selectedReport.resolution_note && (
+              <p className="text-sm">{selectedReport.resolution_note}</p>
+            )}
+          </div>
+        )}
+
+        {/* Actions */}
+        {selectedReport.status !== 'resolved' && selectedReport.status !== 'closed' && (
+          <div className="space-y-3 pt-4 border-t border-border">
+            <div className="space-y-2">
+              <Label htmlFor="resolution-note">{t.bugReport.admin.resolutionNote}</Label>
+              <Textarea
+                id="resolution-note"
+                name="resolution-note"
+                value={resolutionNote}
+                onChange={(e) => setResolutionNote(e.target.value)}
+                placeholder={t.bugReport.admin.resolutionNotePlaceholder}
+                rows={2}
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {selectedReport.status === 'open' && (
+                <Button
+                  variant="outline"
+                  onClick={() => updateStatus(selectedReport.id, 'investigating')}
+                  disabled={updatingStatus}
+                >
+                  <Eye className="h-4 w-4 mr-2" />
+                  {t.bugReport.admin.markInvestigating}
+                </Button>
+              )}
+              <Button
+                variant="default"
+                onClick={() => updateStatus(selectedReport.id, 'resolved')}
+                disabled={updatingStatus}
+              >
+                {updatingStatus && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                <CheckCircle className="h-4 w-4 mr-2" />
+                {t.bugReport.admin.markResolved}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => updateStatus(selectedReport.id, 'wontfix')}
+                disabled={updatingStatus}
+              >
+                <XCircle className="h-4 w-4 mr-2" />
+                {t.bugReport.admin.markWontfix}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Delete */}
+        <div className="pt-4 border-t border-border">
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => deleteReport(selectedReport.id)}
+          >
+            <Trash2 className="h-4 w-4 mr-2" />
+            {t.bugReport.admin.delete}
+          </Button>
+        </div>
+      </div>
+    </ScrollArea>
+  );
+
   const criticalCount = reports.filter(r => r.priority === 'critical' && r.status !== 'resolved' && r.status !== 'closed').length;
 
   return (
@@ -371,184 +552,7 @@ export function BugReportsManager() {
             </DialogDescription>
           </DialogHeader>
 
-          {selectedReport && (
-            <ScrollArea className="max-h-[60vh] pr-4">
-              <div className="space-y-4">
-                {/* Description */}
-                <div>
-                  <Label className="text-muted-foreground">{t.bugReport.descriptionField}</Label>
-                  <p className="mt-1 whitespace-pre-wrap">{selectedReport.description}</p>
-                </div>
-
-                {/* Metadata */}
-                <div className="grid grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <Label className="text-muted-foreground">{t.bugReport.admin.reporter}</Label>
-                    <p className="mt-1">{selectedReport.reporter?.username || t.bugReport.anonymous}</p>
-                  </div>
-                  <div>
-                    <Label className="text-muted-foreground">{t.bugReport.admin.createdAt}</Label>
-                    <p className="mt-1">{format(new Date(selectedReport.created_at), 'PPp', { locale: dateLocale })}</p>
-                  </div>
-                  {selectedReport.current_url && (
-                    <div className="col-span-2">
-                      <Label className="text-muted-foreground">{s('admin.bug_reports.url_label')}</Label>
-                      <p className="mt-1 truncate text-xs font-mono">{selectedReport.current_url}</p>
-                    </div>
-                  )}
-                </div>
-
-                {/* Console Logs */}
-                {Array.isArray(selectedReport.console_logs) && selectedReport.console_logs.length > 0 && (
-                  <Collapsible>
-                    <CollapsibleTrigger asChild>
-                      <Button variant="outline" className="w-full justify-between">
-                        <span className="flex items-center gap-2">
-                          <Terminal className="h-4 w-4" />
-                          {t.bugReport.admin.consoleLogs} ({selectedReport.console_logs.length})
-                        </span>
-                        <ChevronDown className="h-4 w-4" />
-                      </Button>
-                    </CollapsibleTrigger>
-                    <CollapsibleContent className="mt-2">
-                      <div className="rounded-md bg-muted/50 p-3 font-mono text-xs max-h-48 overflow-auto space-y-1">
-                        {selectedReport.console_logs.map((log: unknown, idx: number) => {
-                          if (typeof log !== 'object' || log === null) return null;
-                          const typedLog = log as { level: string; message: string; timestamp: string };
-                          return (
-                            <div key={idx} className={typedLog.level === 'error' ? 'text-status-error' : 'text-status-warning'}>
-                              [{typedLog.level.toUpperCase()}] {typedLog.message}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </CollapsibleContent>
-                  </Collapsible>
-                )}
-
-                {/* Browser Info */}
-                {selectedReport.browser_info && typeof selectedReport.browser_info === 'object' && (
-                  <Collapsible>
-                    <CollapsibleTrigger asChild>
-                      <Button variant="outline" className="w-full justify-between">
-                        <span className="flex items-center gap-2">
-                          <Monitor className="h-4 w-4" />
-                          {t.bugReport.admin.browserInfo}
-                        </span>
-                        <ChevronDown className="h-4 w-4" />
-                      </Button>
-                    </CollapsibleTrigger>
-                    <CollapsibleContent className="mt-2">
-                      <div className="rounded-md bg-muted/50 p-3 text-xs space-y-1">
-                        {Object.entries(selectedReport.browser_info as Record<string, unknown>).map(([key, value]) => (
-                          <div key={key} className="flex justify-between">
-                            <span className="text-muted-foreground">{key}:</span>
-                            <span className="truncate max-w-[200px]">{String(value)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </CollapsibleContent>
-                  </Collapsible>
-                )}
-
-                {/* User Context */}
-                {selectedReport.user_context && typeof selectedReport.user_context === 'object' && (
-                  <Collapsible>
-                    <CollapsibleTrigger asChild>
-                      <Button variant="outline" className="w-full justify-between">
-                        <span className="flex items-center gap-2">
-                          <User className="h-4 w-4" />
-                          {t.bugReport.admin.userContext}
-                        </span>
-                        <ChevronDown className="h-4 w-4" />
-                      </Button>
-                    </CollapsibleTrigger>
-                    <CollapsibleContent className="mt-2">
-                      <div className="rounded-md bg-muted/50 p-3 text-xs space-y-1">
-                        {Object.entries(selectedReport.user_context as Record<string, unknown>).map(([key, value]) => (
-                          <div key={key} className="flex justify-between">
-                            <span className="text-muted-foreground">{key}:</span>
-                            <span>{String(value)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </CollapsibleContent>
-                  </Collapsible>
-                )}
-
-                {/* Resolution */}
-                {selectedReport.resolved_at && (
-                  <div className="rounded-md bg-status-success/10 border border-status-success/20 p-3">
-                    <div className="flex items-center gap-2 text-status-success mb-2">
-                      <CheckCircle className="h-4 w-4" />
-                      <span className="font-medium">{t.bugReport.admin.resolvedBy}: {selectedReport.resolver?.username}</span>
-                    </div>
-                    {selectedReport.resolution_note && (
-                      <p className="text-sm">{selectedReport.resolution_note}</p>
-                    )}
-                  </div>
-                )}
-
-                {/* Actions */}
-                {selectedReport.status !== 'resolved' && selectedReport.status !== 'closed' && (
-                  <div className="space-y-3 pt-4 border-t border-border">
-                    <div className="space-y-2">
-                      <Label htmlFor="resolution-note">{t.bugReport.admin.resolutionNote}</Label>
-                      <Textarea
-                        id="resolution-note"
-                        name="resolution-note"
-                        value={resolutionNote}
-                        onChange={(e) => setResolutionNote(e.target.value)}
-                        placeholder={t.bugReport.admin.resolutionNotePlaceholder}
-                        rows={2}
-                      />
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {selectedReport.status === 'open' && (
-                        <Button
-                          variant="outline"
-                          onClick={() => updateStatus(selectedReport.id, 'investigating')}
-                          disabled={updatingStatus}
-                        >
-                          <Eye className="h-4 w-4 mr-2" />
-                          {t.bugReport.admin.markInvestigating}
-                        </Button>
-                      )}
-                      <Button
-                        variant="default"
-                        onClick={() => updateStatus(selectedReport.id, 'resolved')}
-                        disabled={updatingStatus}
-                      >
-                        {updatingStatus && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                        <CheckCircle className="h-4 w-4 mr-2" />
-                        {t.bugReport.admin.markResolved}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        onClick={() => updateStatus(selectedReport.id, 'wontfix')}
-                        disabled={updatingStatus}
-                      >
-                        <XCircle className="h-4 w-4 mr-2" />
-                        {t.bugReport.admin.markWontfix}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Delete */}
-                <div className="pt-4 border-t border-border">
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    onClick={() => deleteReport(selectedReport.id)}
-                  >
-                    <Trash2 className="h-4 w-4 mr-2" />
-                    {t.bugReport.admin.delete}
-                  </Button>
-                </div>
-              </div>
-            </ScrollArea>
-          )}
+          {selectedReport && renderReportDetails(selectedReport)}
         </DialogContent>
       </Dialog>
     </Card>

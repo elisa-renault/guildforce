@@ -1,19 +1,25 @@
+import { Loader2, Shield, Heart, Swords, Crosshair, CheckCircle2, XCircle, Pencil, ArrowLeft, Lock, Unlock, History, UserCheck, UserMinus, UserX, Armchair, Clock } from 'lucide-react';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { useAuth } from '@/contexts/AuthContext';
-import { supabase } from '@/integrations/supabase/client';
+
+import type { GuildSeason } from '@/types/seasons';
+
+import { CommitmentStatus } from '@/components/CommitmentToggle';
 import { CosmicBackground } from '@/components/CosmicBackground';
+import { CosmicButton } from '@/components/CosmicButton';
+import { MemberWishEditor } from '@/components/dashboard/MemberWishEditor';
+import { RosterDecisionToggle } from '@/components/dashboard/RosterDecisionToggle';
+import { WishValidationBadge } from '@/components/dashboard/WishValidationBadge';
 import { GlowCard } from '@/components/GlowCard';
 import { GuildWorkspaceShell } from '@/components/guild/GuildWorkspaceShell';
 import { ContextualToolbar } from '@/components/layout/ContextualToolbar';
 import { PageContainer } from '@/components/layout/PageContainer';
+import { SeasonSelector, SeasonStateCallout } from '@/components/seasons/SeasonSelector';
 import { Badge } from '@/components/ui/badge';
-import { Loader2, Shield, Heart, Swords, Crosshair, CheckCircle2, XCircle, Pencil, ArrowLeft, Lock, Unlock, History, UserCheck, UserMinus, UserX, Armchair, Clock } from 'lucide-react';
-import { CosmicButton } from '@/components/CosmicButton';
-import { getGuildPath } from '@/lib/guildSlug';
-import { findGuildByRouteSlugs } from '@/lib/findGuildByRouteSlugs';
-import { KILL_SWITCH_FEATURE_FLAGS, useKillSwitchFeatureEnabled } from '@/lib/featureFlags';
+import { toast } from '@/components/ui/sonner';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
 import {
   getClassById,
   getLocalizedClassName,
@@ -21,23 +27,19 @@ import {
   getSpecById,
   Specialization,
 } from '@/data/wowClasses';
-import { WishValidationBadge } from '@/components/dashboard/WishValidationBadge';
-import { MemberWishEditor } from '@/components/dashboard/MemberWishEditor';
-import { RosterDecisionToggle } from '@/components/dashboard/RosterDecisionToggle';
-import { CommitmentStatus } from '@/components/CommitmentToggle';
-import { RosterSeasonOutcome, type RosterSelectionReasonCode, RosterSelectionStatus, ValidationStatus, WishData } from '@/types/guild';
-import { cn } from '@/lib/utils';
-import { toast } from '@/components/ui/sonner';
 import { useBattletagVisibility } from '@/hooks/useBattletagVisibility';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { resolveSpecOrder } from '@/lib/wishOrder';
-import { commitmentBadgeClass, toneBadgeClass, toneCalloutClass, toneTextClass } from '@/lib/design-tokens';
-import { SeasonSelector, SeasonStateCallout } from '@/components/seasons/SeasonSelector';
-import { isSeasonSchemaUnavailable, type SeasonSupportMode } from '@/lib/seasonSupport';
-import type { GuildSeason } from '@/types/seasons';
 import { interpolateMessage } from '@/i18n/format';
-import { resolveWishLockState } from '@/lib/wishLock';
+import { supabase } from '@/integrations/supabase/client';
+import { commitmentBadgeClass, toneBadgeClass, toneCalloutClass, toneTextClass } from '@/lib/design-tokens';
+import { KILL_SWITCH_FEATURE_FLAGS, useKillSwitchFeatureEnabled } from '@/lib/featureFlags';
+import { findGuildByRouteSlugs } from '@/lib/findGuildByRouteSlugs';
+import { getGuildPath } from '@/lib/guildSlug';
 import { getRosterSelectionErrorKind } from '@/lib/rosterSelectionErrors';
+import { isSeasonSchemaUnavailable, type SeasonSupportMode } from '@/lib/seasonSupport';
+import { cn } from '@/lib/utils';
+import { resolveWishLockState } from '@/lib/wishLock';
+import { resolveSpecOrder } from '@/lib/wishOrder';
+import { RosterSeasonOutcome, type RosterSelectionReasonCode, RosterSelectionStatus, ValidationStatus, WishData } from '@/types/guild';
 
 interface WishChoice {
   choice_index: number;
@@ -179,7 +181,7 @@ const MemberWishes = () => {
     }
     return t.errors.generic;
   };
-  
+
   // Use the centralized hook for BattleTag visibility
   // skipSelfCheck: true ensures user sees what OTHERS would see on their member page
   const { canSeeBattletag } = useBattletagVisibility(
@@ -220,50 +222,54 @@ const MemberWishes = () => {
         serverSlug,
         guildSlug,
       });
-      
+
       if (!matchedGuild) {
         navigate('/guilds');
         return;
       }
-      
+
       setGuild({ id: matchedGuild.id, name: matchedGuild.name, server: matchedGuild.server, region: matchedGuild.region || 'eu' });
       const requestedSeasonId = searchParams.get('seasonId');
       const rosterId = searchParams.get('rosterId');
-      let initialSeason: GuildSeason | null = null;
-      if (rosterId && rosterSeasonsEnabled) {
-        const { data: seasonsData, error: seasonsError } = await supabase
-          .from('roster_wish_seasons')
-          .select('*')
-          .eq('guild_id', matchedGuild.id)
-          .eq('roster_id', rosterId)
-          .order('state', { ascending: true })
-          .order('created_at', { ascending: false });
-        if (seasonsError && isSeasonSchemaUnavailable(seasonsError)) {
-          setSeasonSupportMode('legacy');
-          setSeasons([]);
-          setSelectedSeasonId(null);
-        } else {
-          const nextSeasons = (seasonsData || []) as GuildSeason[];
-          if (nextSeasons.length === 0) {
+      const loadInitialSeason = async () => {
+        let initialSeason: GuildSeason | null = null;
+        if (rosterId && rosterSeasonsEnabled) {
+          const { data: seasonsData, error: seasonsError } = await supabase
+            .from('roster_wish_seasons')
+            .select('*')
+            .eq('guild_id', matchedGuild.id)
+            .eq('roster_id', rosterId)
+            .order('state', { ascending: true })
+            .order('created_at', { ascending: false });
+          if (seasonsError && isSeasonSchemaUnavailable(seasonsError)) {
             setSeasonSupportMode('legacy');
             setSeasons([]);
             setSelectedSeasonId(null);
           } else {
-            setSeasonSupportMode('enabled');
-            setSeasons(nextSeasons);
-            initialSeason =
-              nextSeasons.find((season) => season.id === requestedSeasonId) ||
-              nextSeasons.find((season) => season.state === 'active') ||
-              nextSeasons[0] ||
-              null;
-            setSelectedSeasonId(initialSeason?.id || null);
+            const nextSeasons = (seasonsData || []) as GuildSeason[];
+            if (nextSeasons.length === 0) {
+              setSeasonSupportMode('legacy');
+              setSeasons([]);
+              setSelectedSeasonId(null);
+            } else {
+              setSeasonSupportMode('enabled');
+              setSeasons(nextSeasons);
+              initialSeason =
+                nextSeasons.find((season) => season.id === requestedSeasonId) ||
+                nextSeasons.find((season) => season.state === 'active') ||
+                nextSeasons[0] ||
+                null;
+              setSelectedSeasonId(initialSeason?.id || null);
+            }
           }
+        } else if (rosterId && !rosterSeasonsEnabled) {
+          setSeasonSupportMode('legacy');
+          setSeasons([]);
+          setSelectedSeasonId(null);
         }
-      } else if (rosterId && !rosterSeasonsEnabled) {
-        setSeasonSupportMode('legacy');
-        setSeasons([]);
-        setSelectedSeasonId(null);
-      }
+        return initialSeason;
+      };
+      const initialSeason = await loadInitialSeason();
 
       // Check if current user is GM
       if (user) {
@@ -296,142 +302,154 @@ const MemberWishes = () => {
         return;
       }
 
-      // Get profile info
-      const { data: profileData } = await supabase
-        .from('profiles')
-        .select('username, battletag')
-        .eq('id', memberId)
-        .single();
+      const loadMemberProfile = async () => {
+        // Get profile info
+        const { data: profileData } = await supabase
+          .from('profiles')
+          .select('username, battletag')
+          .eq('id', memberId)
+          .single();
 
-      if (profileData) {
-        const { data: intentData } = initialSeason && rosterId
-          ? await supabase
-              .from('guild_season_member_intents')
-              .select('commitment_status')
-              .eq('guild_id', matchedGuild.id)
-              .eq('roster_id', rosterId)
-              .eq('season_id', initialSeason.id)
-              .eq('user_id', memberId)
-              .maybeSingle()
-          : { data: null };
-        setMember({
-          username: profileData.username,
-          battletag: profileData.battletag,
-          status: intentData?.commitment_status || (initialSeason && rosterId ? 'undecided' : memberData.status),
-          rosterDecision: 'undecided',
-        });
-      }
+        if (profileData) {
+          const { data: intentData } = initialSeason && rosterId
+            ? await supabase
+                .from('guild_season_member_intents')
+                .select('commitment_status')
+                .eq('guild_id', matchedGuild.id)
+                .eq('roster_id', rosterId)
+                .eq('season_id', initialSeason.id)
+                .eq('user_id', memberId)
+                .maybeSingle()
+            : { data: null };
+          setMember({
+            username: profileData.username,
+            battletag: profileData.battletag,
+            status: intentData?.commitment_status || (initialSeason && rosterId ? 'undecided' : memberData.status),
+            rosterDecision: 'undecided',
+          });
+        }
+      };
+      await loadMemberProfile();
 
       setMemberWishesLocked(!!memberData.wishes_locked);
 
-      // Get wishes with validation info
-      let wishesQuery = supabase
-        .from('class_wishes')
-        .select('choice_index, class_id, spec_ids, spec_order, comment, validation_status, validated_by, validated_at')
-        .eq('guild_id', matchedGuild.id)
-        .eq('user_id', memberId);
-      if (rosterId) {
-        wishesQuery = wishesQuery.eq('roster_id', rosterId);
-      }
-      if (initialSeason?.id) {
-        wishesQuery = wishesQuery.eq('season_id', initialSeason.id);
-      }
-      const { data: wishesData } = await wishesQuery.order('choice_index');
+      const loadMemberWishes = async () => {
+        // Get wishes with validation info
+        let wishesQuery = supabase
+          .from('class_wishes')
+          .select('choice_index, class_id, spec_ids, spec_order, comment, validation_status, validated_by, validated_at')
+          .eq('guild_id', matchedGuild.id)
+          .eq('user_id', memberId);
+        if (rosterId) {
+          wishesQuery = wishesQuery.eq('roster_id', rosterId);
+        }
+        if (initialSeason?.id) {
+          wishesQuery = wishesQuery.eq('season_id', initialSeason.id);
+        }
+        const { data: wishesData } = await wishesQuery.order('choice_index');
 
-      if (wishesData) {
-        setWishes(wishesData.map(w => ({
-          choice_index: w.choice_index,
-          class_id: w.class_id,
-          spec_ids: resolveSpecOrder(w.spec_ids || [], w.spec_order),
-          comment: w.comment,
-          validation_status: (w.validation_status as ValidationStatus) || 'pending',
-          validated_by: w.validated_by,
-          validated_at: w.validated_at,
-        })));
-      }
+        if (wishesData) {
+          setWishes(wishesData.map(w => ({
+            choice_index: w.choice_index,
+            class_id: w.class_id,
+            spec_ids: resolveSpecOrder(w.spec_ids || [], w.spec_order),
+            comment: w.comment,
+            validation_status: (w.validation_status as ValidationStatus) || 'pending',
+            validated_by: w.validated_by,
+            validated_at: w.validated_at,
+          })));
+        }
+      };
+      await loadMemberWishes();
 
-      if (rosterId && initialSeason?.id) {
-        const { data: seasonTableData } = await supabase.rpc('get_roster_season_table', {
-          p_roster_id: rosterId,
-          p_season_id: initialSeason.id,
-        });
-        const seasonRow = ((seasonTableData || []) as RosterSeasonTableRow[]).find((row) => row.user_id === memberId) || null;
-        if (seasonRow) {
-          const rowWishes = Array.isArray(seasonRow.wishes) ? seasonRow.wishes as Array<{
-            choice_index?: number;
-            class_id?: string;
-            spec_ids?: string[];
-            spec_order?: string[];
-            comment?: string | null;
-            validation_status?: ValidationStatus;
-            validated_by?: string | null;
-            validated_at?: string | null;
-          }> : [];
-          if (rowWishes.length > 0) {
-            setWishes(rowWishes.map((wish, index) => ({
-              choice_index: wish.choice_index || index + 1,
-              class_id: wish.class_id || '',
-              spec_ids: resolveSpecOrder(wish.spec_ids || [], wish.spec_order),
-              comment: wish.comment || null,
-              validation_status: wish.validation_status || 'pending',
-              validated_by: wish.validated_by || null,
-              validated_at: wish.validated_at || null,
-            })).sort((a, b) => a.choice_index - b.choice_index));
-          }
-          setSeasonMember({
-            seasonMemberId: seasonRow.season_member_id,
-            rosterCacheId: seasonRow.roster_cache_id,
-            displayName: seasonRow.display_name,
-            characterName: seasonRow.character_name,
-            realm: seasonRow.realm,
-            rankIndex: seasonRow.rank_index,
-            source: seasonRow.source,
-            seasonStatus: seasonRow.season_status,
-            locked: seasonRow.locked,
-            selectionStatus: seasonRow.selection_status || 'undecided',
-            selectionReasonCode: seasonRow.selection_reason_code,
-            selectionComment: seasonRow.selection_comment,
-            selectionDecidedBy: seasonRow.selection_decided_by,
-            selectionDecidedAt: seasonRow.selection_decided_at,
-            selectionUpdatedAt: seasonRow.selection_updated_at,
-            outcome: seasonRow.outcome,
+      const loadSeasonDetails = async () => {
+        if (rosterId && initialSeason?.id) {
+          const { data: seasonTableData } = await supabase.rpc('get_roster_season_table', {
+            p_roster_id: rosterId,
+            p_season_id: initialSeason.id,
           });
-          setMember((prev) => prev ? {
-            ...prev,
-            rosterDecision: seasonRow.selection_status || prev.rosterDecision,
-          } : prev);
-
-          const canViewWishHistory = user.id === memberId || userCanManageWishes;
-          if (canViewWishHistory) {
-            let historyQuery = supabase
-              .from('guild_activity_logs')
-              .select('id, created_at, action_type, action_details, user_id, target_user_id, season_id')
-              .eq('guild_id', matchedGuild.id)
-              .eq('season_id', initialSeason.id)
-              .eq('target_user_id', memberId)
-              .in('action_type', ['wish_created', 'wish_updated', 'wish_deleted', 'wish_validation', 'roster_selection_changed'])
-              .order('created_at', { ascending: false })
-              .limit(30);
-
-            if (rosterId) {
-              historyQuery = historyQuery.eq('roster_id', rosterId);
+          const seasonRow = ((seasonTableData || []) as RosterSeasonTableRow[]).find((row) => row.user_id === memberId) || null;
+          if (seasonRow) {
+            const rowWishes = Array.isArray(seasonRow.wishes) ? seasonRow.wishes as Array<{
+              choice_index?: number;
+              class_id?: string;
+              spec_ids?: string[];
+              spec_order?: string[];
+              comment?: string | null;
+              validation_status?: ValidationStatus;
+              validated_by?: string | null;
+              validated_at?: string | null;
+            }> : [];
+            if (rowWishes.length > 0) {
+              setWishes(rowWishes.map((wish, index) => ({
+                choice_index: wish.choice_index || index + 1,
+                class_id: wish.class_id || '',
+                spec_ids: resolveSpecOrder(wish.spec_ids || [], wish.spec_order),
+                comment: wish.comment || null,
+                validation_status: wish.validation_status || 'pending',
+                validated_by: wish.validated_by || null,
+                validated_at: wish.validated_at || null,
+              })).sort((a, b) => a.choice_index - b.choice_index));
             }
+            setSeasonMember({
+              seasonMemberId: seasonRow.season_member_id,
+              rosterCacheId: seasonRow.roster_cache_id,
+              displayName: seasonRow.display_name,
+              characterName: seasonRow.character_name,
+              realm: seasonRow.realm,
+              rankIndex: seasonRow.rank_index,
+              source: seasonRow.source,
+              seasonStatus: seasonRow.season_status,
+              locked: seasonRow.locked,
+              selectionStatus: seasonRow.selection_status || 'undecided',
+              selectionReasonCode: seasonRow.selection_reason_code,
+              selectionComment: seasonRow.selection_comment,
+              selectionDecidedBy: seasonRow.selection_decided_by,
+              selectionDecidedAt: seasonRow.selection_decided_at,
+              selectionUpdatedAt: seasonRow.selection_updated_at,
+              outcome: seasonRow.outcome,
+            });
+            setMember((prev) => prev ? {
+              ...prev,
+              rosterDecision: seasonRow.selection_status || prev.rosterDecision,
+            } : prev);
 
-            const { data: historyData } = await historyQuery;
-            const nextHistoryRows = (historyData || []) as WishActivityLogRow[];
-            setWishHistoryRows(nextHistoryRows);
+            const canViewWishHistory = user.id === memberId || userCanManageWishes;
+            if (canViewWishHistory) {
+              let historyQuery = supabase
+                .from('guild_activity_logs')
+                .select('id, created_at, action_type, action_details, user_id, target_user_id, season_id')
+                .eq('guild_id', matchedGuild.id)
+                .eq('season_id', initialSeason.id)
+                .eq('target_user_id', memberId)
+                .in('action_type', ['wish_created', 'wish_updated', 'wish_deleted', 'wish_validation', 'roster_selection_changed'])
+                .order('created_at', { ascending: false })
+                .limit(30);
 
-            const actorIds = Array.from(new Set(nextHistoryRows.map((row) => row.user_id).filter(Boolean))) as string[];
-            if (actorIds.length > 0) {
-              const { data: actorData } = await supabase
-                .from('profiles')
-                .select('id, username')
-                .in('id', actorIds);
-              setWishHistoryActors(Object.fromEntries((actorData || []).map((actor) => [actor.id, actor.username])));
+              if (rosterId) {
+                historyQuery = historyQuery.eq('roster_id', rosterId);
+              }
+
+              const { data: historyData } = await historyQuery;
+              const nextHistoryRows = (historyData || []) as WishActivityLogRow[];
+              setWishHistoryRows(nextHistoryRows);
+
+              const actorIds = Array.from(new Set(nextHistoryRows.map((row) => row.user_id).filter(Boolean))) as string[];
+              if (actorIds.length > 0) {
+                const { data: actorData } = await supabase
+                  .from('profiles')
+                  .select('id, username')
+                  .in('id', actorIds);
+                setWishHistoryActors(Object.fromEntries((actorData || []).map((actor) => [actor.id, actor.username])));
+              } else {
+                setWishHistoryActors({});
+              }
             } else {
+              setWishHistoryRows([]);
               setWishHistoryActors({});
             }
           } else {
+            setSeasonMember(null);
             setWishHistoryRows([]);
             setWishHistoryActors({});
           }
@@ -440,11 +458,8 @@ const MemberWishes = () => {
           setWishHistoryRows([]);
           setWishHistoryActors({});
         }
-      } else {
-        setSeasonMember(null);
-        setWishHistoryRows([]);
-        setWishHistoryActors({});
-      }
+      };
+      await loadSeasonDetails();
 
       if (rosterId) {
         const { data: rosterInGuild } = await supabase
@@ -476,12 +491,12 @@ const MemberWishes = () => {
   const handleValidation = async (choiceIndex: number, status: ValidationStatus) => {
     if (!guild || !memberId || !user || !canManageWishes) return;
     const rosterId = searchParams.get('rosterId');
-    
+
     setValidatingWish(choiceIndex);
-    
+
     // Optimistic update
-    setWishes(prev => prev.map(w => 
-      w.choice_index === choiceIndex 
+    setWishes(prev => prev.map(w =>
+      w.choice_index === choiceIndex
         ? { ...w, validation_status: status, validated_by: user.id, validated_at: new Date().toISOString() }
         : w
     ));
@@ -531,14 +546,14 @@ const MemberWishes = () => {
         })));
       }
     } else {
-      const statusLabel = status === 'approved' 
+      const statusLabel = status === 'approved'
         ? t.wishes.validation.approved
         : status === 'rejected'
         ? t.wishes.validation.rejected
         : t.wishes.validation.pending;
       toast.success(statusLabel);
     }
-    
+
     setValidatingWish(null);
   };
 
@@ -612,35 +627,42 @@ const MemberWishes = () => {
     const isSelfEdit = user.id === memberId;
     const canEditArchivedSeasonAsManager = canManageWishes && selectedSeason?.state === 'archived';
     const canEditAsManager = canManageWishes && (!isSelfEdit || canEditArchivedSeasonAsManager);
-    if (!isSelfEdit && !canEditAsManager) return;
-    if (isSelfEdit && seasonSupportMode === 'enabled' && (!selectedSeasonId || selectedSeason?.state !== 'active') && !canEditArchivedSeasonAsManager) {
-      toast.warning(selectedSeason?.state === 'draft' ? t.seasons.draftHint : t.seasons.archivedHint);
-      return;
-    }
+    const canSaveWishes = () => {
+      if (!isSelfEdit && !canEditAsManager) return false;
+      if (isSelfEdit && seasonSupportMode === 'enabled' && (!selectedSeasonId || selectedSeason?.state !== 'active') && !canEditArchivedSeasonAsManager) {
+        toast.warning(selectedSeason?.state === 'draft' ? t.seasons.draftHint : t.seasons.archivedHint);
+        return false;
+      }
 
-    const lockState = resolveWishLockState({
-      rosterLocked: false,
-      rosterLockAt: null,
-      memberLocked: memberWishesLocked,
-    });
-    if (!canEditAsManager && lockState.isLocked) {
-      toast.warning(lockState.reason === 'member' ? t.wishes.lockedMemberDesc : t.wishes.lockedRosterDesc);
-      return;
-    }
+      const lockState = resolveWishLockState({
+        rosterLocked: false,
+        rosterLockAt: null,
+        memberLocked: memberWishesLocked,
+      });
+      if (!canEditAsManager && lockState.isLocked) {
+        toast.warning(lockState.reason === 'member' ? t.wishes.lockedMemberDesc : t.wishes.lockedRosterDesc);
+        return false;
+      }
 
-    const invalidWish = editWishes.find((wish) => wish.classId && wish.specIds.length === 0);
-    if (invalidWish) {
-      const cls = getClassById(invalidWish.classId);
-      toast.warning(interpolateMessage(t.wishes.specRequiredDesc, {
-        class: cls ? getLocalizedClassName(cls.id, language) : '',
-      }));
-      return;
-    }
+      const invalidWish = editWishes.find((wish) => wish.classId && wish.specIds.length === 0);
+      if (invalidWish) {
+        const cls = getClassById(invalidWish.classId);
+        toast.warning(interpolateMessage(t.wishes.specRequiredDesc, {
+          class: cls ? getLocalizedClassName(cls.id, language) : '',
+        }));
+        return false;
+      }
+      return true;
+    };
+    if (!canSaveWishes()) return;
 
     const nextStatus = normalizeDbStatus(editStatus);
-    const hasWishChanges = JSON.stringify(getWishSnapshot(wishes)) !== JSON.stringify(normalizeWishSnapshot(editWishes));
-    const hasStatusChanges = (member?.status || 'potential') !== nextStatus;
-    if (!hasWishChanges && !hasStatusChanges) {
+    const hasPendingChanges = () => {
+      const hasWishChanges = JSON.stringify(getWishSnapshot(wishes)) !== JSON.stringify(normalizeWishSnapshot(editWishes));
+      const hasStatusChanges = (member?.status || 'potential') !== nextStatus;
+      return hasWishChanges || hasStatusChanges;
+    };
+    if (!hasPendingChanges()) {
       setEditingWishes(false);
       toast(t.wishes.noChangesToSave);
       return;
@@ -840,7 +862,7 @@ const MemberWishes = () => {
 
   if (!guild) return null;
 
-  const workspaceToolbar = (
+  const renderWorkspaceToolbar = () => (
     <PageContainer className="py-2" width="workspace">
       <ContextualToolbar
         className="rounded-none border-none bg-transparent p-0 backdrop-blur-none"
@@ -911,6 +933,129 @@ const MemberWishes = () => {
     </PageContainer>
   );
 
+  const renderMemberHeading = () => (
+    <>
+      <div className="mb-4">
+        <h2 className="font-sans text-xl font-medium text-foreground">
+          {user?.id === memberId
+            ? t.wishes.title
+            : `${t.wishes.wishesOf} ${member?.username || ''}`
+          }
+        </h2>
+      </div>
+
+      {seasonSupportMode === 'legacy' ? (
+        <div className={cn('mb-4 rounded-lg border p-3 text-sm', toneCalloutClass('info'))}>
+          <span className={toneTextClass('info')}>{t.seasons.legacyModeHint}</span>
+        </div>
+      ) : (
+        selectedSeason && <SeasonStateCallout season={selectedSeason} />
+      )}
+    </>
+  );
+
+  const renderMemberSummary = () => (
+    <GlowCard surface="section" className="mb-4" hoverable={false}>
+      <div className="grid gap-3 md:grid-cols-[minmax(180px,280px)_max-content] xl:grid-cols-[minmax(180px,280px)_max-content_max-content] xl:gap-8">
+        <div className="min-w-0 space-y-2">
+          <div className="text-xs uppercase tracking-wide text-muted-foreground">{t.wishes.rosterDecision.summaryTitle}</div>
+          {canManageWishes && searchParams.get('rosterId') ? (
+            <RosterDecisionToggle
+              value={member?.rosterDecision || 'undecided'}
+              onChange={handleRosterDecisionChange}
+              disabled={updatingRosterDecision}
+              compact
+              className="w-full"
+            />
+          ) : (
+            (() => {
+              const decisionBadge = getRosterDecisionBadge(member?.rosterDecision);
+              const DecisionIcon = decisionBadge.icon;
+              return (
+                <Badge
+                  variant="outline"
+                  className={cn('h-7 px-2.5 py-0 text-xs', decisionBadge.className)}
+                >
+                  <DecisionIcon className="mr-1 h-3.5 w-3.5" strokeWidth={1.5} />
+                  {decisionBadge.label}
+                </Badge>
+              );
+            })()
+          )}
+        </div>
+
+        {member && (
+          <div className="min-w-0 space-y-2">
+            <div className="text-xs uppercase tracking-wide text-muted-foreground">{t.dashboard.commitment}</div>
+            {(() => {
+              const commitmentBadge = getCommitmentBadge(member.status);
+              const Icon = commitmentBadge.icon;
+              return (
+                <Badge
+                  variant="outline"
+                  className={cn('h-7 px-2.5 py-0 text-xs', commitmentBadge.className)}
+                >
+                  <Icon className="mr-1 h-3.5 w-3.5" strokeWidth={1.5} />
+                  {commitmentBadge.label}
+                </Badge>
+              );
+            })()}
+          </div>
+        )}
+
+        <div className="min-w-0 space-y-1 text-xs">
+          <div className="text-muted-foreground">{memberDetailText.firstWishGranted}</div>
+          <div className="truncate font-medium text-foreground">
+            {seasonMember?.outcome?.first_choice_granted === true ? memberDetailText.yes : seasonMember?.outcome?.first_choice_granted === false ? memberDetailText.no : '-'}
+          </div>
+        </div>
+
+        {seasonMember?.selectionComment && canManageWishes && (
+          <p className="min-w-0 text-xs text-muted-foreground md:col-span-2 xl:col-span-3">{seasonMember.selectionComment}</p>
+        )}
+      </div>
+    </GlowCard>
+  );
+
+  const renderWishHistory = () => (
+    <GlowCard surface="section" className="mt-4" hoverable={false}>
+      <div className="mb-3 flex items-center gap-2 text-sm font-medium text-foreground">
+        <History className="h-4 w-4 text-primary" />
+        {memberDetailText.history}
+      </div>
+      {wishHistoryRows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{memberDetailText.historyEmpty}</p>
+      ) : (
+        <div className="space-y-2">
+          {wishHistoryRows.map((row) => {
+            const actorName = row.user_id ? wishHistoryActors[row.user_id] : null;
+            const summary = getWishHistorySummary(row);
+            return (
+              <div key={row.id} className="flex gap-3 rounded-md border border-border/45 bg-card/35 px-3 py-2">
+                <div className="mt-1 h-2 w-2 shrink-0 rounded-full bg-primary/80" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="text-sm font-medium text-foreground">{getWishHistoryEventLabel(row.action_type)}</span>
+                    {actorName && (
+                      <span className="rounded-full border border-border/40 bg-background/50 px-2 py-0.5 text-xs text-muted-foreground">
+                        {actorName}
+                      </span>
+                    )}
+                    <span className="text-xs text-muted-foreground">
+                      {new Date(row.created_at).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' })}
+                    </span>
+                  </div>
+                  {summary && (
+                    <p className="mt-1 text-xs text-muted-foreground">{summary}</p>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </GlowCard>
+  );
   return (
     <GuildWorkspaceShell
       guild={guild}
@@ -919,90 +1064,15 @@ const MemberWishes = () => {
       isGM={isGM}
       hasSettingsPermission={canManageWishes}
       activeTab="roster"
-      toolbar={workspaceToolbar}
+      toolbar={renderWorkspaceToolbar()}
       context={{
         season: seasons.find((season) => season.id === selectedSeasonId)?.name,
         status: memberWishesLocked ? t.wishes.lockedTitle : undefined,
       }}
     >
       <PageContainer as="main" className="relative z-10 py-3 md:py-4" width="workspace">
-        <div className="mb-4">
-          <h2 className="font-sans text-xl font-medium text-foreground">
-            {user?.id === memberId 
-              ? t.wishes.title 
-              : `${t.wishes.wishesOf} ${member?.username || ''}`
-            }
-          </h2>
-        </div>
-
-        {seasonSupportMode === 'legacy' ? (
-          <div className={cn('mb-4 rounded-lg border p-3 text-sm', toneCalloutClass('info'))}>
-            <span className={toneTextClass('info')}>{t.seasons.legacyModeHint}</span>
-          </div>
-        ) : (
-          selectedSeason && <SeasonStateCallout season={selectedSeason} />
-        )}
-
-        <GlowCard surface="section" className="mb-4" hoverable={false}>
-          <div className="grid gap-3 md:grid-cols-[minmax(180px,280px)_max-content] xl:grid-cols-[minmax(180px,280px)_max-content_max-content] xl:gap-8">
-            <div className="min-w-0 space-y-2">
-              <div className="text-xs uppercase tracking-wide text-muted-foreground">{t.wishes.rosterDecision.summaryTitle}</div>
-              {canManageWishes && searchParams.get('rosterId') ? (
-                <RosterDecisionToggle
-                  value={member?.rosterDecision || 'undecided'}
-                  onChange={handleRosterDecisionChange}
-                  disabled={updatingRosterDecision}
-                  compact
-                  className="w-full"
-                />
-              ) : (
-                (() => {
-                  const decisionBadge = getRosterDecisionBadge(member?.rosterDecision);
-                  const DecisionIcon = decisionBadge.icon;
-                  return (
-                    <Badge
-                      variant="outline"
-                      className={cn('h-7 px-2.5 py-0 text-xs', decisionBadge.className)}
-                    >
-                      <DecisionIcon className="mr-1 h-3.5 w-3.5" strokeWidth={1.5} />
-                      {decisionBadge.label}
-                    </Badge>
-                  );
-                })()
-              )}
-            </div>
-
-            {member && (
-              <div className="min-w-0 space-y-2">
-                <div className="text-xs uppercase tracking-wide text-muted-foreground">{t.dashboard.commitment}</div>
-                {(() => {
-                  const commitmentBadge = getCommitmentBadge(member.status);
-                  const Icon = commitmentBadge.icon;
-                  return (
-                    <Badge
-                      variant="outline"
-                      className={cn('h-7 px-2.5 py-0 text-xs', commitmentBadge.className)}
-                    >
-                      <Icon className="mr-1 h-3.5 w-3.5" strokeWidth={1.5} />
-                      {commitmentBadge.label}
-                    </Badge>
-                  );
-                })()}
-              </div>
-            )}
-
-            <div className="min-w-0 space-y-1 text-xs">
-              <div className="text-muted-foreground">{memberDetailText.firstWishGranted}</div>
-              <div className="truncate font-medium text-foreground">
-                {seasonMember?.outcome?.first_choice_granted === true ? memberDetailText.yes : seasonMember?.outcome?.first_choice_granted === false ? memberDetailText.no : '-'}
-              </div>
-            </div>
-
-            {seasonMember?.selectionComment && canManageWishes && (
-              <p className="min-w-0 text-xs text-muted-foreground md:col-span-2 xl:col-span-3">{seasonMember.selectionComment}</p>
-            )}
-          </div>
-        </GlowCard>
+        {renderMemberHeading()}
+        {renderMemberSummary()}
 
         {editingWishes && (
           <GlowCard surface="section" className="mb-4 overflow-hidden p-0" hoverable={false}>
@@ -1040,9 +1110,9 @@ const MemberWishes = () => {
 
                     {/* Class */}
                     {cls ? (
-                      <div 
+                      <div
                         className="h-9 w-full rounded-md flex items-center px-3 text-sm font-medium"
-                        style={{ 
+                        style={{
                           backgroundColor: `hsl(var(--class-${cls.id}) / 0.15)`,
                           color: `hsl(var(--class-${cls.id}))`
                         }}
@@ -1117,45 +1187,7 @@ const MemberWishes = () => {
           </div>
         )}
 
-        {seasonSupportMode !== 'legacy' && selectedSeason && canSeeWishHistory && (
-          <GlowCard surface="section" className="mt-4" hoverable={false}>
-            <div className="mb-3 flex items-center gap-2 text-sm font-medium text-foreground">
-              <History className="h-4 w-4 text-primary" />
-              {memberDetailText.history}
-            </div>
-            {wishHistoryRows.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{memberDetailText.historyEmpty}</p>
-            ) : (
-              <div className="space-y-2">
-                {wishHistoryRows.map((row) => {
-                  const actorName = row.user_id ? wishHistoryActors[row.user_id] : null;
-                  const summary = getWishHistorySummary(row);
-                  return (
-                    <div key={row.id} className="flex gap-3 rounded-md border border-border/45 bg-card/35 px-3 py-2">
-                      <div className="mt-1 h-2 w-2 shrink-0 rounded-full bg-primary/80" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="text-sm font-medium text-foreground">{getWishHistoryEventLabel(row.action_type)}</span>
-                          {actorName && (
-                            <span className="rounded-full border border-border/40 bg-background/50 px-2 py-0.5 text-xs text-muted-foreground">
-                              {actorName}
-                            </span>
-                          )}
-                          <span className="text-xs text-muted-foreground">
-                            {new Date(row.created_at).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' })}
-                          </span>
-                        </div>
-                        {summary && (
-                          <p className="mt-1 text-xs text-muted-foreground">{summary}</p>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </GlowCard>
-        )}
+        {seasonSupportMode !== 'legacy' && selectedSeason && canSeeWishHistory && renderWishHistory()}
       </PageContainer>
     </GuildWorkspaceShell>
   );

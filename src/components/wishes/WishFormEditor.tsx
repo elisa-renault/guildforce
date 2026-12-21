@@ -1,18 +1,19 @@
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
-import type { DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { forwardRef } from 'react';
 import { ChevronDown, ChevronUp, GripVertical, Plus, Save, Trash2 } from 'lucide-react';
+import { forwardRef } from 'react';
+
+import type { CommitmentStatus } from '@/components/CommitmentToggle';
+import type { SemanticKey } from '@/i18n/semantic';
+import type { DragEndEvent } from '@dnd-kit/core';
 
 import { CommitmentToggle } from '@/components/CommitmentToggle';
-import type { CommitmentStatus } from '@/components/CommitmentToggle';
 import { CosmicButton } from '@/components/CosmicButton';
 import { GlowCard } from '@/components/GlowCard';
 import { WishCardEditor } from '@/components/WishCardEditor';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { resolveSemanticMessage } from '@/i18n/semantic';
-import type { SemanticKey } from '@/i18n/semantic';
 import { cn } from '@/lib/utils';
 
 export interface WishFormWish {

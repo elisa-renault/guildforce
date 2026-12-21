@@ -539,7 +539,6 @@ const createQuestionModel = (question: GuildPollQuestion, viewerUserId?: string 
   const sectionId = question.section_id || UNSECTIONED_SECTION_ID;
   const resolvedAnalysisIntent = resolveAnalysisIntent(question);
   const isConsensusEligible = isConsensusEligibleQuestion(question.question_type, resolvedAnalysisIntent);
-  const viewerResponse = getViewerResponse(question, viewerUserId);
   const base = {
     id: question.id,
     anchorId: `poll-question-${question.id}`,
@@ -567,8 +566,7 @@ const createQuestionModel = (question: GuildPollQuestion, viewerUserId?: string 
     isLowConsensus: resolvedAnalysisIntent === 'informative' ? false : model.isLowConsensus,
   });
 
-  if (question.question_type === 'single_choice' || question.question_type === 'multiple_choice') {
-    const choiceStats = getChoiceStats(question, viewerUserId);
+  const buildChoiceModel = (choiceStats: PollResultsChoiceStat[]) => {
     const { leader, marginPercentage } = getLeaderMetrics(choiceStats);
     const leaderPercentage = leader?.percentage || 0;
     const isLowConsensus = question.question_type === 'multiple_choice'
@@ -598,32 +596,9 @@ const createQuestionModel = (question: GuildPollQuestion, viewerUserId?: string 
           },
       choiceStats,
     });
-  }
+  };
 
-  if (question.question_type === 'date' || question.question_type === 'time' || question.question_type === 'datetime') {
-    const choiceStats = getDateTimeStats(question, viewerUserId);
-    const { leader, marginPercentage } = getLeaderMetrics(choiceStats);
-    const leaderPercentage = leader?.percentage || 0;
-    const isLowConsensus = leaderPercentage < 50 || (marginPercentage !== null && marginPercentage < 10);
-    const consensusScore = leaderPercentage + ((marginPercentage || 0) / 2);
-
-    return withAnalysisIntent({
-      ...base,
-      tone: getQuestionTone(consensusScore, isLowConsensus),
-      consensusScore,
-      divisiveScore: 100 - consensusScore,
-      isLowConsensus,
-      takeaway: {
-        kind: 'leader',
-        label: leader?.label || '',
-        leaderPercentage,
-        marginPercentage,
-      },
-      choiceStats,
-    });
-  }
-
-  if (question.question_type === 'rating') {
+  const buildRatingModel = () => {
     const { average, rows, values } = getRatingStats(question, viewerUserId);
     const dispersion = getDispersion(values, 1, 5);
     const normalizedAverage = values.length > 0 ? ((average - 1) / 4) * 100 : 0;
@@ -646,9 +621,9 @@ const createQuestionModel = (question: GuildPollQuestion, viewerUserId?: string 
       ratingRows: rows,
       ratingAverage: average,
     });
-  }
+  };
 
-  if (question.question_type === 'scale') {
+  const buildScaleModel = () => {
     const { average, values, config, rows } = getScaleStats(question, viewerUserId);
     const dispersion = getDispersion(values, config.min, config.max);
     const normalizedAverage = values.length > 0 ? ((average - config.min) / Math.max(1, config.max - config.min)) * 100 : 0;
@@ -677,9 +652,10 @@ const createQuestionModel = (question: GuildPollQuestion, viewerUserId?: string 
       scaleMinLabel: config.min_label,
       scaleMaxLabel: config.max_label,
     });
-  }
+  };
 
-  if (question.question_type === 'ranking') {
+  const buildRankingModel = () => {
+    const viewerResponse = getViewerResponse(question, viewerUserId);
     const rankingRows = getRankingStats(question);
     const leader = rankingRows[0];
     const runnerUp = rankingRows[1];
@@ -702,10 +678,26 @@ const createQuestionModel = (question: GuildPollQuestion, viewerUserId?: string 
       },
       rankingRows,
       viewerRanking:
-        viewerResponse && (viewerResponse.response_value as ResponseValue).type === 'ranking'
-          ? [...(viewerResponse.response_value as Extract<ResponseValue, { type: 'ranking' }>).values]
+        viewerResponse?.response_value.type === 'ranking'
+          ? [...viewerResponse.response_value.values]
           : undefined,
     });
+  };
+
+  switch (question.question_type) {
+    case 'single_choice':
+    case 'multiple_choice':
+      return buildChoiceModel(getChoiceStats(question, viewerUserId));
+    case 'date':
+    case 'time':
+    case 'datetime':
+      return buildChoiceModel(getDateTimeStats(question, viewerUserId));
+    case 'rating':
+      return buildRatingModel();
+    case 'scale':
+      return buildScaleModel();
+    case 'ranking':
+      return buildRankingModel();
   }
 
   const textEntries = getTextEntries(question, viewerUserId);

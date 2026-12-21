@@ -1,14 +1,7 @@
-import { useState, useEffect } from 'react';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { supabase } from '@/integrations/supabase/client';
-import { GlowCard } from '@/components/GlowCard';
-import { Button } from '@/components/ui/button';
-import { FilterSearchField } from '@/components/ui/filter-controls';
-import { Badge } from '@/components/ui/badge';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Skeleton } from '@/components/ui/skeleton';
-import { toast } from '@/components/ui/sonner';
 import { Shield, ShieldCheck, User, X, Plus } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+
+import { GlowCard } from '@/components/GlowCard';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -19,6 +12,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { FilterSearchField } from '@/components/ui/filter-controls';
+import { Skeleton } from '@/components/ui/skeleton';
+import { toast } from '@/components/ui/sonner';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { supabase } from '@/integrations/supabase/client';
 
 type AppRole = 'admin' | 'moderator' | 'user';
 
@@ -44,7 +45,7 @@ export const AdminPermissionsManager = () => {
     role: AppRole;
   }>({ open: false, action: 'add', user: null, role: 'user' });
 
-  const fetchUsersWithRoles = async () => {
+  const fetchUsersWithRoles = useCallback(async () => {
     setLoading(true);
     try {
       // Get all users with admin or moderator roles
@@ -91,18 +92,18 @@ export const AdminPermissionsManager = () => {
       } else {
         setUsersWithRoles([]);
       }
-    } catch (error) {
+    } catch {
       toast.error(t.errors.generic);
     } finally {
       setLoading(false);
     }
-  };
+  }, [t.errors.generic]);
 
   useEffect(() => {
     fetchUsersWithRoles();
-  }, []);
+  }, [fetchUsersWithRoles]);
 
-  const handleSearch = async () => {
+  const handleSearch = useCallback(async () => {
     if (!searchQuery.trim()) {
       setSearchResults([]);
       return;
@@ -140,17 +141,17 @@ export const AdminPermissionsManager = () => {
 
         setSearchResults(results);
       }
-    } catch (error) {
+    } catch {
       // Search error handled silently
     } finally {
       setSearching(false);
     }
-  };
+  }, [searchQuery]);
 
   useEffect(() => {
     const timer = setTimeout(handleSearch, 300);
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [handleSearch]);
 
   const confirmRoleChange = (user: UserWithRoles, role: AppRole, action: 'add' | 'remove') => {
     setConfirmDialog({ open: true, action, user, role });
@@ -185,7 +186,7 @@ export const AdminPermissionsManager = () => {
       await fetchUsersWithRoles();
       setSearchQuery('');
       setSearchResults([]);
-    } catch (error) {
+    } catch {
       toast.error(t.errors.generic);
     } finally {
       setSaving(false);

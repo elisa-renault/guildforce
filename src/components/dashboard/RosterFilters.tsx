@@ -1,25 +1,26 @@
-import { useState, useMemo, type ReactNode } from 'react';
-import { Button } from '@/components/ui/button';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Badge } from '@/components/ui/badge';
-import { 
+import {
   ChevronDown, Check, Shield, Heart, Swords, X, Clock, CheckCircle2, Armchair,
-  XCircle, UserCheck, UserMinus, UserX, Sword, Crosshair, MessageSquare, 
+  XCircle, UserCheck, UserMinus, UserX, Sword, Crosshair, MessageSquare,
   Hash, RotateCcw, Users, Target, SlidersHorizontal
 } from 'lucide-react';
+import { useState, useMemo, type ReactNode } from 'react';
+
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { FilterBar, FilterSearchField, activeFilterControlClassName, filterControlClassName } from '@/components/ui/filter-controls';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Separator } from '@/components/ui/separator';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { getLocalizedClassName, wowClasses, Role } from '@/data/wowClasses';
-import { RosterFilters as RosterFiltersType, ValidationStatus, CommitmentFilter, RangeFilter, RosterSelectionStatus } from '@/types/guild';
-import { cn } from '@/lib/utils';
-import { Separator } from '@/components/ui/separator';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { formatLabelValue, interpolateMessage } from '@/i18n/format';
 import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
-import { useIsMobile } from '@/hooks/use-mobile';
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
-import { FilterBar, FilterSearchField, activeFilterControlClassName, filterControlClassName } from '@/components/ui/filter-controls';
 import { commitmentTextClass } from '@/lib/design-tokens';
+import { cn } from '@/lib/utils';
+import { RosterFilters as RosterFiltersType, ValidationStatus, CommitmentFilter, RangeFilter, RosterSelectionStatus } from '@/types/guild';
 
 interface RosterFiltersProps {
   filters: RosterFiltersType;
@@ -168,12 +169,12 @@ export const RosterFilters = ({ filters, onFiltersChange, rosterMembers = [], so
   const rosterMemberFilterCount = filters.rosterMemberFilters === null ? 0 : filters.rosterMemberFilters.length;
   const hasRosterMemberFilter = filters.rosterMemberFilters !== null;
   const playersFilterCount = filters.commitmentFilters.length + filters.rosterDecisionFilters.length + (hasRosterMemberFilter ? rosterMemberFilterCount : 0);
-  const wishesFilterCount = 
+  const wishesFilterCount =
     (filters.maxWishIndex !== null ? 1 : 0) +
     (filters.minWishes !== null ? 1 : 0) +
     filters.validationFilters.length +
     (filters.hasComment !== null ? 1 : 0);
-  const specsFilterCount = 
+  const specsFilterCount =
     filters.roleFilters.length +
     filters.rangeFilters.length +
     filters.classFilters.length;
@@ -209,7 +210,7 @@ export const RosterFilters = ({ filters, onFiltersChange, rosterMembers = [], so
   };
 
   // Generate active filter pills for display
-  const activePills = useMemo(() => {
+  const getActivePills = () => {
     const pills: { key: string; label: string; color?: string; onRemove: () => void }[] = [];
 
     // Commitment pills
@@ -257,8 +258,8 @@ export const RosterFilters = ({ filters, onFiltersChange, rosterMembers = [], so
 
     // Wish range pill
     if (filters.maxWishIndex !== null) {
-      const label = filters.maxWishIndex === 1 
-        ? t.dashboard.wishRange1 
+      const label = filters.maxWishIndex === 1
+        ? t.dashboard.wishRange1
         : interpolateMessage(t.dashboard.wishRangeN, { n: filters.maxWishIndex });
       pills.push({
         key: 'maxWishIndex',
@@ -334,7 +335,8 @@ export const RosterFilters = ({ filters, onFiltersChange, rosterMembers = [], so
     });
 
     return pills;
-  }, [filters, language, rosterMembers, t]);
+  };
+  const activePills = getActivePills();
   const activeFilterCount = activePills.length;
   const renderRosterMemberSelector = () => (
     <div>
@@ -381,8 +383,7 @@ export const RosterFilters = ({ filters, onFiltersChange, rosterMembers = [], so
     </div>
   );
 
-  if (isMobile) {
-    return (
+  const renderMobileFilters = () => (
       <div className="mb-4 space-y-2.5">
         <div className="flex items-center gap-2">
           <FilterSearchField
@@ -739,9 +740,391 @@ export const RosterFilters = ({ filters, onFiltersChange, rosterMembers = [], so
           </ScrollArea>
         )}
       </div>
-    );
-  }
+  );
+  if (isMobile) return renderMobileFilters();
 
+  const renderPlayerFilters = () => (
+    <Popover open={playersOpen} onOpenChange={setPlayersOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className={cn(
+            filterControlClassName,
+            "gap-2",
+            hasPlayersFilters
+              ? activeFilterControlClassName
+              : "text-muted-foreground"
+          )}
+        >
+          <Users className="h-4 w-4" />
+          <span>{t.guild.members}</span>
+          {hasPlayersFilters && (
+            <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-xs">
+              {playersFilterCount}
+            </Badge>
+          )}
+          <ChevronDown className="h-3.5 w-3.5 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-auto min-w-40 p-3 bg-card border-border z-50" align="start">
+        <div className="space-y-3">
+          {renderRosterMemberSelector()}
+          <Separator />
+          <div>
+            <h4 className="text-sm font-medium mb-2">{t.dashboard.commitment}</h4>
+            <div className="flex flex-col gap-1">
+              {(Object.keys(commitmentConfig) as CommitmentFilter[]).map((commitment) => {
+                const config = commitmentConfig[commitment];
+                const Icon = config.icon;
+                const isSelected = filters.commitmentFilters.includes(commitment);
+
+                return (
+                  <button
+                    key={commitment}
+                    onClick={() => toggleCommitment(commitment)}
+                    className={cn(
+                      "flex items-center gap-2 px-2 py-1.5 rounded text-sm transition-colors text-left",
+                      isSelected ? "bg-primary/20" : "hover:bg-primary/10"
+                    )}
+                  >
+                    <Icon className={cn("h-4 w-4", config.color)} />
+                    <span className={cn("flex-1", config.color)}>{t.wishes.commitment[config.labelKey]}</span>
+                    {isSelected && <Check className="h-3.5 w-3.5 text-primary" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <Separator />
+          <div>
+            <h4 className="text-sm font-medium mb-2">{t.wishes.rosterDecision.title}</h4>
+            <div className="flex flex-col gap-1">
+              {(Object.keys(rosterDecisionConfig) as RosterSelectionStatus[]).map((decision) => {
+                const config = rosterDecisionConfig[decision];
+                const Icon = config.icon;
+                const isSelected = filters.rosterDecisionFilters.includes(decision);
+
+                return (
+                  <button
+                    key={decision}
+                    onClick={() => toggleRosterDecision(decision)}
+                    className={cn(
+                      "flex items-center gap-2 px-2 py-1.5 rounded text-sm transition-colors text-left",
+                      isSelected ? "bg-primary/20" : "hover:bg-primary/10"
+                    )}
+                  >
+                    <Icon className={cn("h-4 w-4", config.color)} />
+                    <span className={cn("flex-1", config.color)}>{t.wishes.rosterDecision[config.labelKey]}</span>
+                    {isSelected && <Check className="h-3.5 w-3.5 text-primary" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {hasPlayersFilters && (
+            <button
+              onClick={() => onFiltersChange({ ...filters, rosterMemberFilters: null, commitmentFilters: [], rosterDecisionFilters: [] })}
+              className="flex items-center gap-2 px-2 py-1.5 rounded text-sm text-muted-foreground hover:text-foreground hover:bg-primary/10 w-full"
+            >
+              <X className="h-3.5 w-3.5" />
+              {t.dashboard.clear}
+            </button>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+
+  const renderWishFilters = () => (
+    <Popover open={wishesOpen} onOpenChange={setWishesOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className={cn(
+            filterControlClassName,
+            "gap-2",
+            hasWishesFilters
+              ? activeFilterControlClassName
+              : "text-muted-foreground"
+          )}
+        >
+          <Hash className="h-4 w-4" />
+          <span>{t.dashboard.wishesCount}</span>
+          {hasWishesFilters && (
+            <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-xs">
+              {wishesFilterCount}
+            </Badge>
+          )}
+          <ChevronDown className="h-3.5 w-3.5 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-72 p-3 bg-card border-border z-50" align="start">
+        <div className="space-y-4">
+          {/* Wish Range */}
+          <div>
+            <h4 className="text-sm font-medium mb-2">{t.dashboard.wishRangeFilter}</h4>
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                variant={filters.maxWishIndex === null ? "default" : "outline"}
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => updateFilter('maxWishIndex', null)}
+              >
+                {t.dashboard.allWishes}
+              </Button>
+              {[1, 3, 5].map(n => (
+                <Button
+                  key={n}
+                  variant={filters.maxWishIndex === n ? "default" : "outline"}
+                  size="sm"
+                  className="h-7 text-xs"
+                  onClick={() => updateFilter('maxWishIndex', n)}
+                >
+                  {n === 1 ? t.dashboard.wishRange1 : interpolateMessage(t.dashboard.wishRangeN, { n })}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          <Separator />
+
+          {/* Min Wishes */}
+          <div>
+            <h4 className="text-sm font-medium mb-2">{t.dashboard.minWishes}</h4>
+            <div className="flex flex-wrap gap-1.5">
+              {[null, 1, 2, 3, 5].map(n => (
+                <Button
+                  key={n ?? 'any'}
+                  variant={filters.minWishes === n ? "default" : "outline"}
+                  size="sm"
+                  className="h-7 text-xs"
+                  onClick={() => updateFilter('minWishes', n)}
+                >
+                  {n === null ? t.common.all : `>=${n}`}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          <Separator />
+
+          {/* Validation */}
+          <div>
+            <h4 className="text-sm font-medium mb-2">{t.dashboard.validation}</h4>
+            <div className="flex flex-col gap-1">
+              {(Object.keys(validationConfig) as ValidationStatus[]).map((status) => {
+                const config = validationConfig[status];
+                const Icon = config.icon;
+                const isSelected = filters.validationFilters.includes(status);
+
+                return (
+                  <button
+                    key={status}
+                    onClick={() => toggleValidation(status)}
+                    className={cn(
+                      "flex items-center gap-2 px-2 py-1.5 rounded text-sm transition-colors text-left",
+                      isSelected ? "bg-primary/20" : "hover:bg-primary/10"
+                    )}
+                  >
+                    <Icon className={cn("h-4 w-4", config.color)} />
+                    <span className={cn("flex-1", config.color)}>{t.wishes.validation[status]}</span>
+                    {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <Separator />
+
+          {/* Comments */}
+          <div>
+            <h4 className="text-sm font-medium mb-2">{t.dashboard.comments}</h4>
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                variant={filters.hasComment === null ? "default" : "outline"}
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => updateFilter('hasComment', null)}
+              >
+                {t.common.all}
+              </Button>
+              <Button
+                variant={filters.hasComment === true ? "default" : "outline"}
+                size="sm"
+                className="h-7 text-xs gap-1"
+                onClick={() => updateFilter('hasComment', true)}
+              >
+                <MessageSquare className="h-3 w-3" />
+                {t.dashboard.withComment}
+              </Button>
+              <Button
+                variant={filters.hasComment === false ? "default" : "outline"}
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => updateFilter('hasComment', false)}
+              >
+                {t.dashboard.withoutComment}
+              </Button>
+            </div>
+          </div>
+
+          {hasWishesFilters && (
+            <>
+              <Separator />
+              <button
+                onClick={() => {
+                  onFiltersChange({
+                    ...filters,
+                    maxWishIndex: null,
+                    minWishes: null,
+                    validationFilters: [],
+                    hasComment: null,
+                  });
+                }}
+                className="flex items-center gap-2 px-2 py-1.5 rounded text-sm text-muted-foreground hover:text-foreground hover:bg-primary/10 w-full"
+              >
+                <X className="h-3.5 w-3.5" />
+                {t.dashboard.clear}
+              </button>
+            </>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+
+  const renderSpecFilters = () => (
+    <Popover open={specsOpen} onOpenChange={setSpecsOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className={cn(
+            filterControlClassName,
+            "gap-2",
+            hasSpecsFilters
+              ? activeFilterControlClassName
+              : "text-muted-foreground"
+          )}
+        >
+          <Target className="h-4 w-4" />
+          <span>{t.wishes.specs}</span>
+          {hasSpecsFilters && (
+            <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-xs">
+              {specsFilterCount}
+            </Badge>
+          )}
+          <ChevronDown className="h-3.5 w-3.5 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-[22rem] max-w-[calc(100vw-1rem)] p-3 bg-card border-border z-50" align="start">
+        <div className="space-y-4">
+          {/* Roles */}
+          <div>
+            <h4 className="text-sm font-medium mb-2">{s('dashboard.roster_filters.roles_title')}</h4>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(Object.keys(roleConfig) as Role[]).map((role) => {
+                const config = roleConfig[role];
+                const Icon = config.icon;
+                const isSelected = filters.roleFilters.includes(role);
+
+                return (
+                  <Button
+                    key={role}
+                    variant={isSelected ? "default" : "outline"}
+                    size="sm"
+                    className={cn("h-8 w-full min-w-0 gap-1.5 px-2", !isSelected && config.color)}
+                    onClick={() => toggleRole(role)}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {t.dashboard[role]}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+
+          <Separator />
+
+          {/* Range */}
+          <div>
+            <h4 className="text-sm font-medium mb-2">{t.dashboard.range}</h4>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(['melee', 'ranged'] as RangeFilter[]).map((range) => {
+                const config = rangeConfig[range];
+                const Icon = config.icon;
+                const isSelected = filters.rangeFilters.includes(range);
+
+                return (
+                  <Button
+                    key={range}
+                    variant={isSelected ? "default" : "outline"}
+                    size="sm"
+                    className={cn("h-8 w-full min-w-0 gap-1.5 px-2", !isSelected && config.color)}
+                    onClick={() => toggleRange(range)}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {t.dashboard[range]}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+
+          <Separator />
+
+          {/* Classes */}
+          <div>
+            <h4 className="text-sm font-medium mb-2">{s('dashboard.roster_filters.classes_title')}</h4>
+            <div className="flex flex-wrap gap-1 max-h-[200px] overflow-y-auto">
+              {wowClasses.map((cls) => {
+                const isSelected = filters.classFilters.includes(cls.id);
+
+                return (
+                  <button
+                    key={cls.id}
+                    onClick={() => toggleClass(cls.id)}
+                    className={cn(
+                      "px-2 py-1 rounded text-xs transition-colors whitespace-nowrap",
+                      isSelected
+                        ? "bg-primary/30 ring-1 ring-primary/50"
+                        : "hover:bg-primary/10"
+                    )}
+                    style={{ color: `hsl(var(--class-${cls.id}))` }}
+                  >
+                    {getLocalizedClassName(cls.id, language)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {hasSpecsFilters && (
+            <>
+              <Separator />
+              <button
+                onClick={() => {
+                  onFiltersChange({
+                    ...filters,
+                    roleFilters: [],
+                    rangeFilters: [],
+                    classFilters: [],
+                  });
+                }}
+                className="flex items-center gap-2 px-2 py-1.5 rounded text-sm text-muted-foreground hover:text-foreground hover:bg-primary/10 w-full"
+              >
+                <X className="h-3.5 w-3.5" />
+                {t.dashboard.clear}
+              </button>
+            </>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
   return (
     <div className="mb-4 flex flex-col gap-3">
       {/* Row 1: Search + Filter Groups + Reset */}
@@ -754,384 +1137,13 @@ export const RosterFilters = ({ filters, onFiltersChange, rosterMembers = [], so
           containerClassName="w-full sm:w-[200px] flex-none"
         />
         {/* Players Group */}
-        <Popover open={playersOpen} onOpenChange={setPlayersOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              className={cn(
-                filterControlClassName,
-                "gap-2",
-                hasPlayersFilters 
-                  ? activeFilterControlClassName
-                  : "text-muted-foreground"
-              )}
-            >
-              <Users className="h-4 w-4" />
-              <span>{t.guild.members}</span>
-              {hasPlayersFilters && (
-                <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-xs">
-                  {playersFilterCount}
-                </Badge>
-              )}
-              <ChevronDown className="h-3.5 w-3.5 opacity-50" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-auto min-w-40 p-3 bg-card border-border z-50" align="start">
-            <div className="space-y-3">
-              {renderRosterMemberSelector()}
-              <Separator />
-              <div>
-                <h4 className="text-sm font-medium mb-2">{t.dashboard.commitment}</h4>
-                <div className="flex flex-col gap-1">
-                  {(Object.keys(commitmentConfig) as CommitmentFilter[]).map((commitment) => {
-                    const config = commitmentConfig[commitment];
-                    const Icon = config.icon;
-                    const isSelected = filters.commitmentFilters.includes(commitment);
-                    
-                    return (
-                      <button
-                        key={commitment}
-                        onClick={() => toggleCommitment(commitment)}
-                        className={cn(
-                          "flex items-center gap-2 px-2 py-1.5 rounded text-sm transition-colors text-left",
-                          isSelected ? "bg-primary/20" : "hover:bg-primary/10"
-                        )}
-                      >
-                        <Icon className={cn("h-4 w-4", config.color)} />
-                        <span className={cn("flex-1", config.color)}>{t.wishes.commitment[config.labelKey]}</span>
-                        {isSelected && <Check className="h-3.5 w-3.5 text-primary" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <Separator />
-              <div>
-                <h4 className="text-sm font-medium mb-2">{t.wishes.rosterDecision.title}</h4>
-                <div className="flex flex-col gap-1">
-                  {(Object.keys(rosterDecisionConfig) as RosterSelectionStatus[]).map((decision) => {
-                    const config = rosterDecisionConfig[decision];
-                    const Icon = config.icon;
-                    const isSelected = filters.rosterDecisionFilters.includes(decision);
-
-                    return (
-                      <button
-                        key={decision}
-                        onClick={() => toggleRosterDecision(decision)}
-                        className={cn(
-                          "flex items-center gap-2 px-2 py-1.5 rounded text-sm transition-colors text-left",
-                          isSelected ? "bg-primary/20" : "hover:bg-primary/10"
-                        )}
-                      >
-                        <Icon className={cn("h-4 w-4", config.color)} />
-                        <span className={cn("flex-1", config.color)}>{t.wishes.rosterDecision[config.labelKey]}</span>
-                        {isSelected && <Check className="h-3.5 w-3.5 text-primary" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              {hasPlayersFilters && (
-                <button
-                  onClick={() => onFiltersChange({ ...filters, rosterMemberFilters: null, commitmentFilters: [], rosterDecisionFilters: [] })}
-                  className="flex items-center gap-2 px-2 py-1.5 rounded text-sm text-muted-foreground hover:text-foreground hover:bg-primary/10 w-full"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  {t.dashboard.clear}
-                </button>
-              )}
-            </div>
-          </PopoverContent>
-        </Popover>
+        {renderPlayerFilters()}
 
         {/* Wishes Group */}
-        <Popover open={wishesOpen} onOpenChange={setWishesOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              className={cn(
-                filterControlClassName,
-                "gap-2",
-                hasWishesFilters 
-                  ? activeFilterControlClassName
-                  : "text-muted-foreground"
-              )}
-            >
-              <Hash className="h-4 w-4" />
-              <span>{t.dashboard.wishesCount}</span>
-              {hasWishesFilters && (
-                <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-xs">
-                  {wishesFilterCount}
-                </Badge>
-              )}
-              <ChevronDown className="h-3.5 w-3.5 opacity-50" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-72 p-3 bg-card border-border z-50" align="start">
-            <div className="space-y-4">
-              {/* Wish Range */}
-              <div>
-                <h4 className="text-sm font-medium mb-2">{t.dashboard.wishRangeFilter}</h4>
-                <div className="flex flex-wrap gap-1.5">
-                  <Button
-                    variant={filters.maxWishIndex === null ? "default" : "outline"}
-                    size="sm"
-                    className="h-7 text-xs"
-                    onClick={() => updateFilter('maxWishIndex', null)}
-                  >
-                    {t.dashboard.allWishes}
-                  </Button>
-                  {[1, 3, 5].map(n => (
-                    <Button
-                      key={n}
-                      variant={filters.maxWishIndex === n ? "default" : "outline"}
-                      size="sm"
-                      className="h-7 text-xs"
-                      onClick={() => updateFilter('maxWishIndex', n)}
-                    >
-                      {n === 1 ? t.dashboard.wishRange1 : interpolateMessage(t.dashboard.wishRangeN, { n })}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-
-              <Separator />
-
-              {/* Min Wishes */}
-              <div>
-                <h4 className="text-sm font-medium mb-2">{t.dashboard.minWishes}</h4>
-                <div className="flex flex-wrap gap-1.5">
-                  {[null, 1, 2, 3, 5].map(n => (
-                    <Button
-                      key={n ?? 'any'}
-                      variant={filters.minWishes === n ? "default" : "outline"}
-                      size="sm"
-                      className="h-7 text-xs"
-                      onClick={() => updateFilter('minWishes', n)}
-                    >
-                      {n === null ? t.common.all : `>=${n}`}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-
-              <Separator />
-
-              {/* Validation */}
-              <div>
-                <h4 className="text-sm font-medium mb-2">{t.dashboard.validation}</h4>
-                <div className="flex flex-col gap-1">
-                  {(Object.keys(validationConfig) as ValidationStatus[]).map((status) => {
-                    const config = validationConfig[status];
-                    const Icon = config.icon;
-                    const isSelected = filters.validationFilters.includes(status);
-                    
-                    return (
-                      <button
-                        key={status}
-                        onClick={() => toggleValidation(status)}
-                        className={cn(
-                          "flex items-center gap-2 px-2 py-1.5 rounded text-sm transition-colors text-left",
-                          isSelected ? "bg-primary/20" : "hover:bg-primary/10"
-                        )}
-                      >
-                        <Icon className={cn("h-4 w-4", config.color)} />
-                        <span className={cn("flex-1", config.color)}>{t.wishes.validation[status]}</span>
-                        {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <Separator />
-
-              {/* Comments */}
-              <div>
-                <h4 className="text-sm font-medium mb-2">{t.dashboard.comments}</h4>
-                <div className="flex flex-wrap gap-1.5">
-                  <Button
-                    variant={filters.hasComment === null ? "default" : "outline"}
-                    size="sm"
-                    className="h-7 text-xs"
-                    onClick={() => updateFilter('hasComment', null)}
-                  >
-                    {t.common.all}
-                  </Button>
-                  <Button
-                    variant={filters.hasComment === true ? "default" : "outline"}
-                    size="sm"
-                    className="h-7 text-xs gap-1"
-                    onClick={() => updateFilter('hasComment', true)}
-                  >
-                    <MessageSquare className="h-3 w-3" />
-                    {t.dashboard.withComment}
-                  </Button>
-                  <Button
-                    variant={filters.hasComment === false ? "default" : "outline"}
-                    size="sm"
-                    className="h-7 text-xs"
-                    onClick={() => updateFilter('hasComment', false)}
-                  >
-                    {t.dashboard.withoutComment}
-                  </Button>
-                </div>
-              </div>
-
-              {hasWishesFilters && (
-                <>
-                  <Separator />
-                  <button
-                    onClick={() => {
-                      onFiltersChange({
-                        ...filters,
-                        maxWishIndex: null,
-                        minWishes: null,
-                        validationFilters: [],
-                        hasComment: null,
-                      });
-                    }}
-                    className="flex items-center gap-2 px-2 py-1.5 rounded text-sm text-muted-foreground hover:text-foreground hover:bg-primary/10 w-full"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    {t.dashboard.clear}
-                  </button>
-                </>
-              )}
-            </div>
-          </PopoverContent>
-        </Popover>
+        {renderWishFilters()}
 
         {/* Specs Group */}
-        <Popover open={specsOpen} onOpenChange={setSpecsOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              className={cn(
-                filterControlClassName,
-                "gap-2",
-                hasSpecsFilters 
-                  ? activeFilterControlClassName
-                  : "text-muted-foreground"
-              )}
-            >
-              <Target className="h-4 w-4" />
-              <span>{t.wishes.specs}</span>
-              {hasSpecsFilters && (
-                <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-xs">
-                  {specsFilterCount}
-                </Badge>
-              )}
-              <ChevronDown className="h-3.5 w-3.5 opacity-50" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-[22rem] max-w-[calc(100vw-1rem)] p-3 bg-card border-border z-50" align="start">
-            <div className="space-y-4">
-              {/* Roles */}
-              <div>
-                <h4 className="text-sm font-medium mb-2">{s('dashboard.roster_filters.roles_title')}</h4>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(Object.keys(roleConfig) as Role[]).map((role) => {
-                    const config = roleConfig[role];
-                    const Icon = config.icon;
-                    const isSelected = filters.roleFilters.includes(role);
-                    
-                    return (
-                      <Button
-                        key={role}
-                        variant={isSelected ? "default" : "outline"}
-                        size="sm"
-                        className={cn("h-8 w-full min-w-0 gap-1.5 px-2", !isSelected && config.color)}
-                        onClick={() => toggleRole(role)}
-                      >
-                        <Icon className="h-4 w-4" />
-                        {t.dashboard[role]}
-                      </Button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <Separator />
-
-              {/* Range */}
-              <div>
-                <h4 className="text-sm font-medium mb-2">{t.dashboard.range}</h4>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(['melee', 'ranged'] as RangeFilter[]).map((range) => {
-                    const config = rangeConfig[range];
-                    const Icon = config.icon;
-                    const isSelected = filters.rangeFilters.includes(range);
-                    
-                    return (
-                      <Button
-                        key={range}
-                        variant={isSelected ? "default" : "outline"}
-                        size="sm"
-                        className={cn("h-8 w-full min-w-0 gap-1.5 px-2", !isSelected && config.color)}
-                        onClick={() => toggleRange(range)}
-                      >
-                        <Icon className="h-4 w-4" />
-                        {t.dashboard[range]}
-                      </Button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <Separator />
-
-              {/* Classes */}
-              <div>
-                <h4 className="text-sm font-medium mb-2">{s('dashboard.roster_filters.classes_title')}</h4>
-                <div className="flex flex-wrap gap-1 max-h-[200px] overflow-y-auto">
-                  {wowClasses.map((cls) => {
-                    const isSelected = filters.classFilters.includes(cls.id);
-                    
-                    return (
-                      <button
-                        key={cls.id}
-                        onClick={() => toggleClass(cls.id)}
-                        className={cn(
-                          "px-2 py-1 rounded text-xs transition-colors whitespace-nowrap",
-                          isSelected 
-                            ? "bg-primary/30 ring-1 ring-primary/50" 
-                            : "hover:bg-primary/10"
-                        )}
-                        style={{ color: `hsl(var(--class-${cls.id}))` }}
-                      >
-                        {getLocalizedClassName(cls.id, language)}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {hasSpecsFilters && (
-                <>
-                  <Separator />
-                  <button
-                    onClick={() => {
-                      onFiltersChange({
-                        ...filters,
-                        roleFilters: [],
-                        rangeFilters: [],
-                        classFilters: [],
-                      });
-                    }}
-                    className="flex items-center gap-2 px-2 py-1.5 rounded text-sm text-muted-foreground hover:text-foreground hover:bg-primary/10 w-full"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    {t.dashboard.clear}
-                  </button>
-                </>
-              )}
-            </div>
-          </PopoverContent>
-        </Popover>
+        {renderSpecFilters()}
 
         {/* Reset Button */}
         {hasAnyFilters && (

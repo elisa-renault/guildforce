@@ -1,10 +1,12 @@
+import { UserCheck, UserMinus, UserX, ChevronDown } from 'lucide-react';
+import { useState } from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { commitmentBadgeClass, commitmentTextClass } from '@/lib/design-tokens';
 import { cn } from '@/lib/utils';
-import { UserCheck, UserMinus, UserX, ChevronDown } from 'lucide-react';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Button } from '@/components/ui/button';
-import { useState } from 'react';
+
 
 export type CommitmentStatus = 'confirmed' | 'undecided' | 'withdrawn';
 

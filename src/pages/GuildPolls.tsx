@@ -1,8 +1,7 @@
+import { BarChart3, ClipboardList, Plus, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { useAuth } from '@/contexts/AuthContext';
-import { supabase } from '@/integrations/supabase/client';
+
 import { CosmicBackground } from '@/components/CosmicBackground';
 import { GuildWorkspaceShell } from '@/components/guild';
 import { EmptyState } from '@/components/layout/EmptyState';
@@ -10,12 +9,14 @@ import { PageContainer } from '@/components/layout/PageContainer';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { PollCard } from '@/components/polls';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { BarChart3, ClipboardList, Plus, Loader2 } from 'lucide-react';
-import { useGuildPolls, usePollMutations } from '@/hooks/useGuildPolls';
 import { toast } from '@/components/ui/sonner';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { useHasGuildPermission } from '@/hooks/useGuildPermissions';
+import { useGuildPolls, usePollMutations } from '@/hooks/useGuildPolls';
 import { resolveSemanticMessage } from '@/i18n/semantic';
+import { supabase } from '@/integrations/supabase/client';
 import { findGuildByRouteSlugs } from '@/lib/findGuildByRouteSlugs';
 
 const GuildPolls = () => {

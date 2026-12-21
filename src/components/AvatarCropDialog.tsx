@@ -1,6 +1,9 @@
+import { Loader2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { useState, useRef, useCallback } from 'react';
 import ReactCrop, { type Crop, centerCrop, makeAspectCrop } from 'react-image-crop';
+
 import 'react-image-crop/dist/ReactCrop.css';
+import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -8,8 +11,6 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
-import { Loader2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { Slider } from '@/components/ui/slider';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';

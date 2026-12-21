@@ -154,9 +154,26 @@ const SECTION_LINKS = [
 ];
 
 const CODE_EXAMPLES = {
-  button: `<Button variant="destructive" size="sm" disabled={isLoading}>
+  button: `import { buttonVariants } from '@/components/ui/buttonVariants';
+
+<Link to="/admin" className={buttonVariants({ variant: "outline", size: "sm" })}>
+  {label}
+</Link>
+<Button variant="destructive" size="sm" disabled={isLoading}>
   {isLoading ? 'Saving...' : 'Delete member'}
 </Button>`,
+  toggle: `import { toggleVariants } from '@/components/ui/toggleVariants';
+
+<button type="button" aria-pressed={compact} data-state={compact ? "on" : "off"}
+  className={toggleVariants({ variant: "outline", size: "sm" })}
+  onClick={() => setCompact(value => !value)}>
+  {label}
+</button>`,
+  toast: `import { Toaster } from '@/components/ui/AppToaster';
+import { toast } from '@/components/ui/sonner';
+
+const App = () => <><Routes /><Toaster /></>;
+const onSaved = () => toast.success(message);`,
   input: `<Label htmlFor="roster-name">Roster</Label>
 <Input id="roster-name" placeholder="Mythic Team" />
 
@@ -873,6 +890,7 @@ export const AdminDesignSystem = () => {
                   >
                     Trigger toast
                   </Button>
+                  <CodePreview code={CODE_EXAMPLES.toast} />
                 </div>
                 <div className="space-y-2 rounded-md border border-border/50 p-3">
                   <div className="flex gap-2">
@@ -1005,6 +1023,7 @@ export const AdminDesignSystem = () => {
                     </DropdownMenu>
                     <Toggle aria-label="Compact mode" variant="outline" size="sm">Compact mode</Toggle>
                   </div>
+                  <CodePreview code={CODE_EXAMPLES.toggle} />
                   <div className="space-y-2">
                     <Slider aria-label="Threshold slider" value={sliderValue} onValueChange={setSliderValue} max={100} step={5} />
                     <Progress aria-label="Progress preview" value={progressValue} />

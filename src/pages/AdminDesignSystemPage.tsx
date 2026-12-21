@@ -1,9 +1,9 @@
+import { Loader2 } from 'lucide-react';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
 
-import { CosmicBackground } from '@/components/CosmicBackground';
 import { AdminDesignSystem } from '@/components/admin/AdminDesignSystem';
+import { CosmicBackground } from '@/components/CosmicBackground';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAdminRoles } from '@/hooks/useAdmin';

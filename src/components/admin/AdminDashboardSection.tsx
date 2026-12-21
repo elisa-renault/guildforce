@@ -1,19 +1,7 @@
-﻿import { useLanguage } from '@/contexts/LanguageContext';
-import { GlowCard } from '@/components/GlowCard';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { Line, LineChart, ResponsiveContainer } from 'recharts';
-import {
-  formatPercentValue,
-  formatSignedPercentDelta,
-  getDeltaColorClass,
-} from './adminDashboardMetrics';
-import { AdminDashboardCharts } from './AdminDashboardCharts';
-import type { AdminTimeseriesPoint } from './adminDashboardTimeseries';
-import { 
+﻿import {
   Activity,
-  Users, 
-  Shield, 
+  Users,
+  Shield,
   AlertTriangle,
   ChevronRight,
   FileText,
@@ -26,9 +14,23 @@ import {
   BarChart2,
   Info
 } from 'lucide-react';
+import { Line, LineChart, ResponsiveContainer } from 'recharts';
+
+import { AdminDashboardCharts } from './AdminDashboardCharts';
+import {
+  formatPercentValue,
+  formatSignedPercentDelta,
+  getDeltaColorClass,
+} from './adminDashboardMetrics';
+import type { AdminTimeseriesPoint } from './adminDashboardTimeseries';
 import { AdminSection } from './AdminSettingsSidebar';
 
-interface AdminStats {
+import { GlowCard } from '@/components/GlowCard';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { useLanguage } from '@/contexts/LanguageContext';
+
+export interface AdminStats {
   totalUsers: number;
   totalGuilds: number;
   openBugs: number;
@@ -70,7 +72,7 @@ interface AdminDashboardSectionProps {
 }
 
 export const AdminDashboardSection = ({
-  stats,
+  stats: dashboardStats,
   timeseries,
   loading,
   isAdmin,
@@ -81,174 +83,172 @@ export const AdminDashboardSection = ({
   const formatCount = (value: number | null | undefined) =>
     value === null || value === undefined ? '-' : countFormatter.format(value);
 
+  const stats: Partial<AdminStats> = dashboardStats ?? {};
+  const criticalIssues = (stats.openBugs ?? 0) + (stats.pendingDeletions ?? 0);
+
   const statMap = {
     activeUsers30d: {
       label: t.admin.stats.activeUsers30d,
-      value: formatCount(stats?.activeUsers30d),
+      value: formatCount(stats.activeUsers30d),
       icon: Users,
       color: 'text-status-info',
       tooltip: t.admin.stats.activeUsers30dTooltip,
-      deltaPct: stats?.activeUsers30dDeltaPct ?? null,
+      deltaPct: stats.activeUsers30dDeltaPct ?? null,
     },
     activeGuilds30d: {
       label: t.admin.stats.activeGuilds30d,
-      value: formatCount(stats?.activeGuilds30d),
+      value: formatCount(stats.activeGuilds30d),
       icon: Shield,
       color: 'text-status-success',
       tooltip: t.admin.stats.activeGuilds30dTooltip,
-      deltaPct: stats?.activeGuilds30dDeltaPct ?? null,
+      deltaPct: stats.activeGuilds30dDeltaPct ?? null,
     },
     dauUsers: {
       label: t.admin.stats.dauUsers,
-      value: formatCount(stats?.dauUsers),
+      value: formatCount(stats.dauUsers),
       icon: Activity,
       color: 'text-status-info',
       tooltip: t.admin.stats.dauUsersTooltip,
-      deltaPct: stats?.dauDeltaPct ?? null,
+      deltaPct: stats.dauDeltaPct ?? null,
     },
     wauUsers: {
       label: t.admin.stats.wauUsers,
-      value: formatCount(stats?.wauUsers),
+      value: formatCount(stats.wauUsers),
       icon: Activity,
       color: 'text-status-info',
       tooltip: t.admin.stats.wauUsersTooltip,
-      deltaPct: stats?.wauDeltaPct ?? null,
+      deltaPct: stats.wauDeltaPct ?? null,
     },
     mauUsers: {
       label: t.admin.stats.mauUsers,
-      value: formatCount(stats?.mauUsers),
+      value: formatCount(stats.mauUsers),
       icon: Activity,
       color: 'text-primary',
       tooltip: t.admin.stats.mauUsersTooltip,
-      deltaPct: stats?.mauDeltaPct ?? null,
+      deltaPct: stats.mauDeltaPct ?? null,
     },
     newSignups7d: {
       label: t.admin.stats.newSignups7d,
-      value: formatCount(stats?.newSignups7d),
+      value: formatCount(stats.newSignups7d),
       icon: Users,
       color: 'text-status-info',
       tooltip: t.admin.stats.newSignups7dTooltip,
     },
     activationRate7d: {
       label: t.admin.stats.activationRate7d,
-      value: formatPercentValue(stats?.activationRate7dPct, 1),
+      value: formatPercentValue(stats.activationRate7dPct, 1),
       icon: Activity,
       color: 'text-status-success',
       tooltip: t.admin.stats.activationRate7dTooltip,
     },
     retentionD7: {
       label: t.admin.stats.retentionD7,
-      value: formatPercentValue(stats?.retentionD7Pct, 1),
+      value: formatPercentValue(stats.retentionD7Pct, 1),
       icon: Activity,
       color: 'text-status-warning',
       tooltip: t.admin.stats.retentionD7Tooltip,
     },
     retentionD30: {
       label: t.admin.stats.retentionD30,
-      value: formatPercentValue(stats?.retentionD30Pct, 1),
+      value: formatPercentValue(stats.retentionD30Pct, 1),
       icon: Activity,
       color: 'text-status-warning',
       tooltip: t.admin.stats.retentionD30Tooltip,
     },
     guildsWithTwoMembers: {
       label: t.admin.stats.guildsWithTwoMembers,
-      value: formatCount(stats?.guildsWithTwoMembers),
+      value: formatCount(stats.guildsWithTwoMembers),
       icon: Users,
       color: 'text-status-info',
       tooltip: t.admin.stats.guildsWithTwoMembersTooltip,
     },
     uniqueWishUsers: {
       label: t.admin.stats.uniqueWishUsers,
-      value: formatCount(stats?.uniqueWishUsers),
+      value: formatCount(stats.uniqueWishUsers),
       icon: Sparkles,
       color: 'text-primary',
       tooltip: t.admin.stats.uniqueWishUsersTooltip,
     },
     totalWishes: {
       label: t.admin.stats.totalWishes,
-      value: formatCount(stats?.totalWishes),
+      value: formatCount(stats.totalWishes),
       icon: Sparkles,
       color: 'text-primary/70',
       tooltip: t.admin.stats.totalWishesTooltip,
     },
     guildsWithWishes: {
       label: t.admin.stats.guildsWithWishes,
-      value: formatCount(stats?.guildsWithWishes),
+      value: formatCount(stats.guildsWithWishes),
       icon: Shield,
       color: 'text-primary/50',
       tooltip: t.admin.stats.guildsWithWishesTooltip,
     },
     engagementRate: {
       label: t.admin.stats.engagementRate,
-      value: formatPercentValue(stats?.wauMauRatio, 1),
+      value: formatPercentValue(stats.wauMauRatio, 1),
       icon: Sparkles,
       color: 'text-status-warning',
       tooltip: t.admin.stats.engagementRateTooltip,
     },
     guildEngagementRate: {
       label: t.admin.stats.guildEngagementRate,
-      value: formatPercentValue(stats?.guildEngagementRate, 0),
+      value: formatPercentValue(stats.guildEngagementRate, 0),
       icon: Shield,
       color: 'text-status-warning',
       tooltip: t.admin.stats.guildEngagementRateTooltip,
     },
     guildsWithTwoWishUsers: {
       label: t.admin.stats.guildsWithTwoWishUsers,
-      value: formatCount(stats?.guildsWithTwoWishUsers),
+      value: formatCount(stats.guildsWithTwoWishUsers),
       icon: Sparkles,
       color: 'text-status-warning',
       tooltip: t.admin.stats.guildsWithTwoWishUsersTooltip,
     },
     openBugs: {
       label: t.admin.stats.openBugs,
-      value: formatCount(stats?.openBugs),
+      value: formatCount(stats.openBugs),
       icon: Bug,
-      color: stats?.openBugs && stats.openBugs > 0 ? 'text-status-error' : 'text-muted-foreground',
+      color: stats.openBugs > 0 ? 'text-status-error' : 'text-muted-foreground',
       tooltip: t.admin.stats.openBugsTooltip,
     },
     pendingDeletions: {
       label: t.admin.stats.pendingDeletions,
-      value: formatCount(stats?.pendingDeletions),
+      value: formatCount(stats.pendingDeletions),
       icon: Trash2,
-      color: stats?.pendingDeletions && stats.pendingDeletions > 0 ? 'text-status-error' : 'text-muted-foreground',
+      color: stats.pendingDeletions > 0 ? 'text-status-error' : 'text-muted-foreground',
       tooltip: t.admin.stats.pendingDeletionsTooltip,
     },
     criticalIssues: {
       label: t.admin.stats.criticalIssues,
-      value: formatCount(
-        (stats?.openBugs ?? 0) + (stats?.pendingDeletions ?? 0),
-      ),
+      value: formatCount(criticalIssues),
       icon: AlertTriangle,
-      color:
-        (stats?.openBugs ?? 0) + (stats?.pendingDeletions ?? 0) > 0
-          ? 'text-status-error'
-          : 'text-status-success',
+      color: criticalIssues > 0 ? 'text-status-error' : 'text-status-success',
       tooltip: t.admin.stats.criticalIssuesTooltip,
     },
     totalPolls: {
       label: t.admin.stats.totalPolls,
-      value: formatCount(stats?.totalPolls),
+      value: formatCount(stats.totalPolls),
       icon: ClipboardList,
       color: 'text-status-info',
       tooltip: t.admin.stats.totalPollsTooltip,
     },
     activePolls: {
       label: t.admin.stats.activePolls,
-      value: formatCount(stats?.activePolls),
+      value: formatCount(stats.activePolls),
       icon: PlayCircle,
       color: 'text-status-success',
       tooltip: t.admin.stats.activePollsTooltip,
     },
     closedPolls: {
       label: t.admin.stats.closedPolls,
-      value: formatCount(stats?.closedPolls),
+      value: formatCount(stats.closedPolls),
       icon: CheckCircle2,
       color: 'text-status-success',
       tooltip: t.admin.stats.closedPollsTooltip,
     },
     pollVoters: {
       label: t.admin.stats.pollVoters,
-      value: formatCount(stats?.pollVoters),
+      value: formatCount(stats.pollVoters),
       icon: BarChart2,
       color: 'text-status-info',
       tooltip: t.admin.stats.pollVotersTooltip,
@@ -318,40 +318,40 @@ export const AdminDashboardSection = ({
 
   const adminSections = [
     {
-      title: t.admin?.userManagement,
-      description: t.admin?.userManagementDesc,
+      title: t.admin.userManagement,
+      description: t.admin.userManagementDesc,
       icon: Users,
       onClick: () => onNavigateToSection('users'),
       color: 'text-status-info',
       requiresAdmin: true,
     },
     {
-      title: t.admin?.guildManagement,
-      description: t.admin?.guildManagementDesc,
+      title: t.admin.guildManagement,
+      description: t.admin.guildManagementDesc,
       icon: Shield,
       onClick: () => onNavigateToSection('guilds'),
       color: 'text-status-success',
       requiresAdmin: true,
     },
     {
-      title: t.admin?.legalPages,
-      description: t.admin?.legalPagesDesc,
+      title: t.admin.legalPages,
+      description: t.admin.legalPagesDesc,
       icon: FileText,
       onClick: () => onNavigateToSection('legal'),
       color: 'text-status-warning',
       requiresAdmin: true,
     },
     {
-      title: t.admin?.deletionRequests,
-      description: t.admin?.deletionRequestsDesc,
+      title: t.admin.deletionRequests,
+      description: t.admin.deletionRequestsDesc,
       icon: Trash2,
       onClick: () => onNavigateToSection('deletions'),
       color: 'text-status-error',
       requiresAdmin: true,
     },
     {
-      title: t.admin?.bugReports,
-      description: t.admin?.bugReportsDesc,
+      title: t.admin.bugReports,
+      description: t.admin.bugReportsDesc,
       icon: Bug,
       onClick: () => onNavigateToSection('bugs'),
       color: 'text-status-error',
@@ -473,7 +473,7 @@ export const AdminDashboardSection = ({
       {/* Admin Sections */}
       <div>
         <h2 className="text-lg font-medium text-foreground mb-4">
-          {t.admin?.quickAccess}
+          {t.admin.quickAccess}
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {visibleSections.map((section, index) => (

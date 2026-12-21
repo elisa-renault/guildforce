@@ -45,7 +45,7 @@ const stateIcon = {
   archived: Archive,
 } satisfies Record<GuildSeasonState, typeof Archive>;
 
-export const getSeasonStateBadgeClass = (state: GuildSeasonState) => {
+const getSeasonStateBadgeClass = (state: GuildSeasonState) => {
   if (state === 'active') return 'border-status-success/30 bg-status-success/10 text-status-success';
   if (state === 'draft') return toneBadgeClass('info');
   return 'border-border/50 bg-muted/40 text-muted-foreground';

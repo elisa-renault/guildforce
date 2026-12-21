@@ -1,4 +1,7 @@
 import { Link, useLocation } from 'react-router-dom';
+
+import type { RouteLabelKey } from '@/routes';
+
 import {
   Breadcrumb,
   BreadcrumbList,
@@ -9,7 +12,6 @@ import {
 } from '@/components/ui/breadcrumb';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { getRouteMeta } from '@/routes';
-import type { RouteLabelKey } from '@/routes';
 
 export interface BreadcrumbItem {
   label?: string;

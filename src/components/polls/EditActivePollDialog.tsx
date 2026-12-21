@@ -1,5 +1,6 @@
+import { AlertTriangle, FileEdit, Settings } from 'lucide-react';
 import React, { forwardRef } from 'react';
-import { useLanguage } from '@/contexts/LanguageContext';
+
 import {
   Dialog,
   DialogContent,
@@ -7,7 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { AlertTriangle, FileEdit, Settings } from 'lucide-react';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { interpolateMessage } from '@/i18n/format';
 
 interface EditActivePollDialogProps {

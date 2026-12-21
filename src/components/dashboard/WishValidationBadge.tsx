@@ -1,11 +1,12 @@
-import { useState } from 'react';
 import { Check, X, RotateCcw, Clock, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
+import { useState } from 'react';
+
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { ValidationStatus } from '@/types/guild';
 import { toneTextClass } from '@/lib/design-tokens';
 import { cn } from '@/lib/utils';
+import { ValidationStatus } from '@/types/guild';
 
 interface WishValidationBadgeProps {
   status: ValidationStatus;
@@ -20,13 +21,12 @@ interface WishValidationBadgeProps {
 export const WishValidationBadge = ({
   status,
   validatedBy,
-  validatedAt,
   isGM = false,
   onValidate,
   loading = false,
   compact = false,
 }: WishValidationBadgeProps) => {
-  const { t, language } = useLanguage();
+  const { t } = useLanguage();
   const [isHovered, setIsHovered] = useState(false);
 
   const statusConfig = {
@@ -79,7 +79,7 @@ export const WishValidationBadge = ({
     };
 
     return (
-      <div 
+      <div
         className={cn("relative h-7", compactBadgeWidth)}
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
@@ -97,8 +97,8 @@ export const WishValidationBadge = ({
             size="sm"
             className={cn(
               "h-5 w-5 p-0 rounded transition-colors",
-              status === 'approved' 
-                ? "bg-status-success/30 text-status-success" 
+              status === 'approved'
+                ? "bg-status-success/30 text-status-success"
                 : "hover:bg-status-success/20 hover:text-status-success text-muted-foreground"
             )}
             onClick={(e) => {
@@ -112,14 +112,14 @@ export const WishValidationBadge = ({
           >
             <Check className="h-3 w-3" strokeWidth={2.5} />
           </Button>
-          
+
           <Button
             variant="ghost"
             size="sm"
             className={cn(
               "h-5 w-5 p-0 rounded transition-colors",
-              status === 'rejected' 
-                ? "bg-status-error/30 text-status-error" 
+              status === 'rejected'
+                ? "bg-status-error/30 text-status-error"
                 : "hover:bg-status-error/20 hover:text-status-error text-muted-foreground"
             )}
             onClick={(e) => {
@@ -133,7 +133,7 @@ export const WishValidationBadge = ({
           >
             <X className="h-3 w-3" strokeWidth={2.5} />
           </Button>
-          
+
           {status !== 'pending' && (
             <Button
               variant="ghost"

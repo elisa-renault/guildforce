@@ -4,8 +4,8 @@ import type {
   CommandPaletteResultType,
   CommandPaletteServerResult,
 } from './types';
-
 import type { Json } from '@/integrations/supabase/types';
+
 import { getGuildPath } from '@/lib/guildSlug';
 
 

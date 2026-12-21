@@ -1,7 +1,9 @@
 import { ChevronLeft, ChevronRight, MoreHorizontal } from "lucide-react";
 import * as React from "react";
 
-import { ButtonProps, buttonVariants } from "@/components/ui/button";
+import type { ButtonProps } from "@/components/ui/button";
+
+import { buttonVariants } from "@/components/ui/buttonVariants";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { resolveSemanticMessage } from "@/i18n/semantic";
 import { cn } from "@/lib/utils";

@@ -1,49 +1,7 @@
-import { useState, useEffect } from 'react';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { supabase } from '@/integrations/supabase/client';
-import { GlowCard } from '@/components/GlowCard';
-import { Button } from '@/components/ui/button';
-import { FilterBar, FilterSearchField, filterSelectTriggerClassName } from '@/components/ui/filter-controls';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { 
-  Shield, 
-  Pencil, 
-  Trash2, 
+  Shield,
+  Pencil,
+  Trash2,
   ExternalLink,
   ChevronLeft,
   ChevronRight,
@@ -55,11 +13,54 @@ import {
   ArrowDown,
   PenLine
 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+
+import { GlowCard } from '@/components/GlowCard';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { FilterBar, FilterSearchField, filterSelectTriggerClassName } from '@/components/ui/filter-controls';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { toast } from '@/components/ui/sonner';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { interpolateMessage } from '@/i18n/format';
+import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
+import { supabase } from '@/integrations/supabase/client';
 import { toSlug } from '@/lib/guildSlug';
 import { cn } from '@/lib/utils';
-import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
 
 interface Guild {
   id: string;
@@ -203,7 +204,8 @@ export function GuildManager() {
       toast.error(t.admin.syncError);
     } finally {
       setSyncingGuildIds((prev) => {
-        const { [guild.id]: _ignored, ...rest } = prev;
+        const rest = { ...prev };
+        delete rest[guild.id];
         return rest;
       });
     }
@@ -257,7 +259,7 @@ export function GuildManager() {
     }
   };
 
-  const fetchGuilds = async () => {
+  const fetchGuilds = useCallback(async () => {
     setLoading(true);
     try {
       // Determine if we can sort server-side (only for db columns, not computed)
@@ -404,16 +406,16 @@ export function GuildManager() {
       }));
 
       setGuilds(guildsWithCounts);
-    } catch (error) {
+    } catch {
       toast.error(t.admin.loadingError);
     } finally {
       setLoading(false);
     }
-  };
+  }, [currentPage, searchQuery, sortKey, sortDirection, membersCacheFilter, t.admin.loadingError]);
 
   useEffect(() => {
     fetchGuilds();
-  }, [currentPage, searchQuery, sortKey, sortDirection, membersCacheFilter]);
+  }, [fetchGuilds]);
 
   const handleSearch = (value: string) => {
     setSearchQuery(value);
@@ -472,7 +474,7 @@ export function GuildManager() {
       toast.success(t.admin.guildUpdated);
       setEditingGuild(null);
       fetchGuilds();
-    } catch (error) {
+    } catch {
       toast.error(t.admin.guildUpdateError);
     } finally {
       setSaving(false);

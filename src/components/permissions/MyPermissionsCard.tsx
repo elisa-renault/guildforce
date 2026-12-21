@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { useAuth } from '@/contexts/AuthContext';
-import { supabase } from '@/integrations/supabase/client';
-import { Badge } from '@/components/ui/badge';
 import { Shield, CheckCircle, Key, Loader2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+
 import type { PermissionType } from '@/hooks/useGuildPermissions';
+
+import { Badge } from '@/components/ui/badge';
+import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { supabase } from '@/integrations/supabase/client';
+
 
 interface MyPermissionsCardProps {
   guildId: string;

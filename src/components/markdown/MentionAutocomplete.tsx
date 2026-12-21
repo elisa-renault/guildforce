@@ -1,9 +1,9 @@
+import { User } from 'lucide-react';
 import { useState, useEffect, useCallback, useRef } from 'react';
 
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/integrations/supabase/client';
-import { User } from 'lucide-react';
 
 interface MentionUser {
   id: string;
@@ -48,7 +48,7 @@ export const MentionAutocomplete = ({
         
         setUsers(data || []);
         setSelectedIndex(0);
-      } catch (error) {
+      } catch {
         // Search error handled silently
       } finally {
         setLoading(false);
@@ -140,14 +140,5 @@ export const MentionAutocomplete = ({
         </ul>
       )}
     </div>
-  );
-};
-
-// Helper to render mentions in markdown content
-export const renderMentions = (content: string): string => {
-  // Replace @username with a styled span (handled in markdown rendering)
-  return content.replace(
-    /@(\w+)/g,
-    '**[@$1](/profile/$1)**'
   );
 };

@@ -1,9 +1,10 @@
 import { Check, Loader2, UserCog } from 'lucide-react';
 import { useState } from 'react';
-import { toast } from '@/components/ui/sonner';
+
 
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { toast } from '@/components/ui/sonner';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { BATTLENET_CLASS_MAP } from '@/data/battlenetClasses';
 import { supabase } from '@/integrations/supabase/client';

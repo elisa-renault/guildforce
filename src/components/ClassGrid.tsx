@@ -1,7 +1,8 @@
-import { useLanguage } from '@/contexts/LanguageContext';
-import { getLocalizedClassName, wowClasses, WoWClass } from '@/data/wowClasses';
-import { cn } from '@/lib/utils';
 import { Check } from 'lucide-react';
+
+import { useLanguage } from '@/contexts/LanguageContext';
+import { getLocalizedClassName, wowClasses } from '@/data/wowClasses';
+import { cn } from '@/lib/utils';
 
 interface ClassGridProps {
   value: string;

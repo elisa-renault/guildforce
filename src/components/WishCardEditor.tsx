@@ -1,4 +1,9 @@
-﻿import React, { useState, forwardRef } from 'react';
+﻿import { Check, ChevronDown, ChevronUp, Shield, Heart, Swords, Crosshair } from 'lucide-react';
+import React, { useState, forwardRef } from 'react';
+
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useLanguage } from '@/contexts/LanguageContext';
 import {
   wowClasses,
@@ -7,17 +12,10 @@ import {
   getLocalizedSpecName,
   getSpecById,
   Role,
-  RangeType,
   Specialization,
 } from '@/data/wowClasses';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Textarea } from '@/components/ui/textarea';
-import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { moveSpecOrder } from '@/lib/wishOrder';
-import { Check, ChevronDown, ChevronUp, Shield, Heart, Swords, Crosshair } from 'lucide-react';
 
 interface WishData {
   classId: string;
@@ -93,7 +91,6 @@ export const WishCardEditor = forwardRef<HTMLDivElement, WishCardEditorProps>(
   const hasSpecError = wish.classId && wish.specIds.length === 0;
 
   const classPlaceholder = t.wishes.selectClass;
-  const specPlaceholder = t.wishes.selectSpecs;
   const commentPlaceholder = t.wishes.commentPlaceholder;
 
   return (

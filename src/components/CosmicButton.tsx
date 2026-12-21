@@ -1,7 +1,8 @@
-import { forwardRef, ButtonHTMLAttributes, ReactNode } from 'react';
-import { cn } from '@/lib/utils';
 import { Loader2 } from 'lucide-react';
+import { forwardRef, ButtonHTMLAttributes, ReactNode } from 'react';
+
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
 interface CosmicButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   children?: ReactNode;

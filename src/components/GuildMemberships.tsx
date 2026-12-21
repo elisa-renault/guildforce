@@ -1,15 +1,17 @@
+import { Crown, Users, Shield, Loader2, Clock } from 'lucide-react';
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+
+import { CosmicButton } from './CosmicButton';
+import { GlowCard } from './GlowCard';
+import type { GuildRankLabelMap } from '@/lib/rankLabel';
+
+import { Badge } from '@/components/ui/badge';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { supabase } from '@/integrations/supabase/client';
-import { GlowCard } from './GlowCard';
-import { Badge } from '@/components/ui/badge';
-import { CosmicButton } from './CosmicButton';
-import { Crown, Users, Shield, Loader2, Clock } from 'lucide-react';
 import { getClassNameFromBattleNet } from '@/data/battlenetClasses';
 import { resolveSemanticMessage } from '@/i18n/semantic';
-import type { GuildRankLabelMap } from '@/lib/rankLabel';
+import { supabase } from '@/integrations/supabase/client';
 import { buildGuildDiscoveryKey } from '@/lib/guildDiscovery';
 import { formatRankLabel } from '@/lib/rankLabel';
 
@@ -60,14 +62,62 @@ export const GuildMemberships: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [appGuilds, setAppGuilds] = useState<Map<string, { id: string; role: string; hasOwner: boolean }>>(new Map());
 
+  const userId = user?.id;
   const isConnected = !!profile?.battlenet_id;
 
   // Fetch app guilds the user is a member of
   useEffect(() => {
-    if (user?.id) {
-      fetchAppGuilds();
-    }
-  }, [user?.id]);
+    const fetchAppGuilds = async () => {
+      const { data: memberships } = await supabase
+        .from('guild_members')
+        .select('guild_id, role')
+        .eq('user_id', userId);
+
+      const membershipGuildIds = Array.from(new Set((memberships || []).map((membership) => membership.guild_id)));
+
+      const [memberGuildsResult, ownedGuildsResult] = await Promise.all([
+        membershipGuildIds.length > 0
+          ? supabase
+              .from('guilds')
+              .select('id, name, server, region, owner_id')
+              .in('id', membershipGuildIds)
+          : Promise.resolve({
+              data: [] as AppGuild[],
+              error: null,
+            }),
+        supabase
+          .from('guilds')
+          .select('id, name, server, region, owner_id')
+          .eq('owner_id', userId),
+      ]);
+
+      const visibleGuilds = dedupeGuildsById([
+        ...(memberGuildsResult.data || []),
+        ...(ownedGuildsResult.data || []),
+      ]);
+
+      if (visibleGuilds) {
+        const membershipRoleByGuildId = new Map((memberships || []).map((membership) => [membership.guild_id, membership.role]));
+
+        setAppGuilds(new Map(
+          visibleGuilds.map((guild) => [
+            buildGuildDiscoveryKey({
+              region: guild.region || 'eu',
+              guildName: guild.name,
+              realmNameOrSlug: guild.server,
+            }),
+            {
+              id: guild.id,
+              role: membershipRoleByGuildId.get(guild.id) || (guild.owner_id === userId ? 'gm' : 'member'),
+              hasOwner: guild.owner_id !== null,
+            },
+          ])
+        ));
+      }
+    };
+
+    if (userId) void fetchAppGuilds();
+  }, [userId]);
 
   useEffect(() => {
     if (appGuilds.size === 0) {
@@ -106,88 +156,33 @@ export const GuildMemberships: React.FC = () => {
   }, [appGuilds]);
 
   useEffect(() => {
-    if (isConnected && user?.id) {
-      fetchMemberships();
-    }
-  }, [isConnected, user?.id]);
+    const fetchMemberships = async () => {
+      setIsLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from('wow_guild_memberships')
+          .select(`
+            *,
+            wow_characters (
+              name,
+              realm,
+              class_id
+            )
+          `)
+          .eq('user_id', userId)
+          .order('rank_index', { ascending: true });
 
-  const fetchAppGuilds = async () => {
-    if (!user?.id) return;
+        if (error) throw error;
+        setMemberships(data || []);
+      } catch {
+        // Guild memberships fetch error handled silently
+      } finally {
+        setIsLoading(false);
+      }
+    };
 
-    const { data: memberships } = await supabase
-      .from('guild_members')
-      .select('guild_id, role')
-      .eq('user_id', user.id);
-
-    const membershipGuildIds = Array.from(new Set((memberships || []).map((membership) => membership.guild_id)));
-
-    const [memberGuildsResult, ownedGuildsResult] = await Promise.all([
-      membershipGuildIds.length > 0
-        ? supabase
-            .from('guilds')
-            .select('id, name, server, region, owner_id')
-            .in('id', membershipGuildIds)
-        : Promise.resolve({
-            data: [] as AppGuild[],
-            error: null,
-          }),
-      supabase
-        .from('guilds')
-        .select('id, name, server, region, owner_id')
-        .eq('owner_id', user.id),
-    ]);
-
-    const visibleGuilds = dedupeGuildsById([
-      ...(memberGuildsResult.data || []),
-      ...(ownedGuildsResult.data || []),
-    ]);
-
-    if (visibleGuilds) {
-      const membershipRoleByGuildId = new Map((memberships || []).map((membership) => [membership.guild_id, membership.role]));
-
-      setAppGuilds(new Map(
-        visibleGuilds.map((guild) => [
-          buildGuildDiscoveryKey({
-            region: guild.region || 'eu',
-            guildName: guild.name,
-            realmNameOrSlug: guild.server,
-          }),
-          {
-            id: guild.id,
-            role: membershipRoleByGuildId.get(guild.id) || (guild.owner_id === user.id ? 'gm' : 'member'),
-            hasOwner: guild.owner_id !== null,
-          },
-        ])
-      ));
-    }
-  };
-
-  const fetchMemberships = async () => {
-    if (!user?.id) return;
-
-    setIsLoading(true);
-    try {
-      const { data, error } = await supabase
-        .from('wow_guild_memberships')
-        .select(`
-          *,
-          wow_characters (
-            name,
-            realm,
-            class_id
-          )
-        `)
-        .eq('user_id', user.id)
-        .order('rank_index', { ascending: true });
-
-      if (error) throw error;
-      setMemberships(data || []);
-    } catch {
-      // Guild memberships fetch error handled silently
-    } finally {
-      setIsLoading(false);
-    }
-  };
+    if (isConnected && userId) void fetchMemberships();
+  }, [isConnected, userId]);
 
   const getClassName = (classId: number) => {
     return getClassNameFromBattleNet(classId);

@@ -1,4 +1,5 @@
 import type { Json } from '@/integrations/supabase/types';
+
 import { supabase } from '@/integrations/supabase/client';
 import log from '@/lib/logger';
 

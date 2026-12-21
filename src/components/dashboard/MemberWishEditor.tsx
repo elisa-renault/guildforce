@@ -1,8 +1,10 @@
-import { useLanguage } from '@/contexts/LanguageContext';
+import { X, Save } from 'lucide-react';
+
+import { InlineWishEditor } from './InlineWishEditor';
+
 import { CommitmentToggle, CommitmentStatus } from '@/components/CommitmentToggle';
 import { CosmicButton } from '@/components/CosmicButton';
-import { InlineWishEditor } from './InlineWishEditor';
-import { X, Save } from 'lucide-react';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { WishData } from '@/types/guild';
 
 interface MemberWishEditorProps {

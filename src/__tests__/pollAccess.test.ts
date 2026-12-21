@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { canListPoll, getPollPrimaryAction } from '@/lib/pollAccess';
 import type { GuildPoll } from '@/types/poll';
+
+import { canListPoll, getPollPrimaryAction } from '@/lib/pollAccess';
 
 const buildPoll = (
   overrides: Partial<GuildPoll> = {},

@@ -1,19 +1,19 @@
-import React, { useState, useEffect } from 'react';
-import log from '@/lib/logger';
-import { useAuth } from '@/contexts/AuthContext';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { supabase } from '@/integrations/supabase/client';
-import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
+import { CheckCircle, Loader2, RotateCcw, Unlink } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+
+import { BattleNetIcon } from './BattleNetIcon';
 import { CosmicButton } from './CosmicButton';
 import { GlowCard } from './GlowCard';
+
 import { Badge } from '@/components/ui/badge';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
-import { CheckCircle, Loader2, RotateCcw, Unlink } from 'lucide-react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/components/ui/sonner';
+import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { getClassNameFromBattleNet } from '@/data/battlenetClasses';
-import { BattleNetIcon } from './BattleNetIcon';
-import { isBattleNetResyncAlreadyRunning, readFunctionErrorPayload } from '@/lib/battlenetSync';
+import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
+import { supabase } from '@/integrations/supabase/client';
 import {
   type BattleNetRegion,
   ALL_REGIONS,
@@ -27,6 +27,8 @@ import {
   generateOAuthState,
   getValidRegion,
 } from '@/lib/battlenetOAuth';
+import { isBattleNetResyncAlreadyRunning, readFunctionErrorPayload } from '@/lib/battlenetSync';
+import log from '@/lib/logger';
 
 interface WoWCharacter {
   id: string;
@@ -77,33 +79,7 @@ export const BattleNetConnect: React.FC<BattleNetConnectProps> = ({ embedded = f
     fetchConnectedRegion();
   }, [isConnected, profile?.id]);
 
-  useEffect(() => {
-    if (isConnected && session?.access_token) {
-      fetchCharacters();
-    }
-  }, [isConnected, session?.access_token]);
-
-  // Handle OAuth callback
-  useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    const code = urlParams.get('code');
-    const stateParam = urlParams.get('state');
-
-    if (code && stateParam) {
-      const storedParams = getStoredOAuthParams();
-      const parsedState = parseOAuthState(stateParam);
-      const stateMatches = validateOAuthState(parsedState, storedParams.state, storedParams.pendingStates);
-      const callbackRegion = getValidRegion(parsedState.region || storedParams.region);
-
-      // Process callback if code exists (state validation is best-effort due to cross-domain issues)
-      if (stateMatches) {
-        handleOAuthCallback(code, callbackRegion);
-        cleanupOAuthParams();
-      }
-    }
-  }, []);
-
-  const fetchCharacters = async () => {
+  const fetchCharacters = useCallback(async () => {
     if (!session?.access_token) return;
 
     setIsLoadingCharacters(true);
@@ -120,7 +96,7 @@ export const BattleNetConnect: React.FC<BattleNetConnectProps> = ({ embedded = f
     } finally {
       setIsLoadingCharacters(false);
     }
-  };
+  }, [session?.access_token]);
 
   const handleConnect = async (regionOverride?: BattleNetRegion) => {
     if (!session?.access_token) {
@@ -151,7 +127,7 @@ export const BattleNetConnect: React.FC<BattleNetConnectProps> = ({ embedded = f
     }
   };
 
-  const handleOAuthCallback = async (code: string, region: BattleNetRegion = 'eu') => {
+  const handleOAuthCallback = useCallback(async (code: string, region: BattleNetRegion = 'eu') => {
     if (!session?.access_token) return;
 
     setIsLoading(true);
@@ -176,7 +152,34 @@ export const BattleNetConnect: React.FC<BattleNetConnectProps> = ({ embedded = f
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [session?.access_token, fetchCharacters, refreshProfile, t.battlenet.connected, t.errors.generic]);
+
+  useEffect(() => {
+    if (isConnected && session?.access_token) {
+      fetchCharacters();
+    }
+  }, [isConnected, session?.access_token, fetchCharacters]);
+
+  // Handle OAuth callback
+  useEffect(() => {
+    if (!session?.access_token) return;
+    const urlParams = new URLSearchParams(window.location.search);
+    const code = urlParams.get('code');
+    const stateParam = urlParams.get('state');
+
+    if (code && stateParam) {
+      const storedParams = getStoredOAuthParams();
+      const parsedState = parseOAuthState(stateParam);
+      const stateMatches = validateOAuthState(parsedState, storedParams.state, storedParams.pendingStates);
+      const callbackRegion = getValidRegion(parsedState.region || storedParams.region);
+
+      // Process callback if code exists (state validation is best-effort due to cross-domain issues)
+      if (stateMatches) {
+        handleOAuthCallback(code, callbackRegion);
+        cleanupOAuthParams();
+      }
+    }
+  }, [handleOAuthCallback, session?.access_token]);
 
   const handleDisconnect = async () => {
     if (!session?.access_token || !profile?.id) return;
@@ -237,6 +240,16 @@ export const BattleNetConnect: React.FC<BattleNetConnectProps> = ({ embedded = f
     }
   };
 
+  const resyncErrorMessage = (data: { errorCode?: string; error?: string }) => {
+    const fallback = data.error || t.battlenet.resyncError;
+    switch (data.errorCode) {
+      case 'NO_LICENSE': return t.battlenet.errorNoLicense || fallback;
+      case 'PARENTAL_CONTROLS': return t.battlenet.errorParentalControls || fallback;
+      case 'TOKEN_EXPIRED': return t.battlenet.errorTokenExpired || fallback;
+      default: return fallback;
+    }
+  };
+
   const handleResync = async () => {
     if (!session?.access_token) return;
 
@@ -256,18 +269,7 @@ export const BattleNetConnect: React.FC<BattleNetConnectProps> = ({ embedded = f
       
       // Check if backend returned an error (403, SYNC_FAILED, etc.)
       if (data && data.success === false) {
-        const errorCode = data.errorCode;
-        let errorMsg = data.error || t.battlenet.resyncError;
-        
-        // Use specific error messages based on errorCode
-        if (errorCode === 'NO_LICENSE') {
-          errorMsg = t.battlenet.errorNoLicense || errorMsg;
-        } else if (errorCode === 'PARENTAL_CONTROLS') {
-          errorMsg = t.battlenet.errorParentalControls || errorMsg;
-        } else if (errorCode === 'TOKEN_EXPIRED') {
-          errorMsg = t.battlenet.errorTokenExpired || errorMsg;
-        }
-        
+        const errorMsg = resyncErrorMessage(data);
         log.error('Resync failed:', errorMsg);
         toast.error(errorMsg);
         return;

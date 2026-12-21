@@ -84,6 +84,43 @@ const getAuthStorageDiagnosticMetadata = (storedParams: ReturnType<typeof getSto
   sessionStorageAvailable: safeStorage.isAvailable('session'),
 });
 
+async function exchangeLoginCode(code: string, region: BattleNetRegion, flowId: string) {
+  const redirectUri = getRedirectUri('/auth');
+
+  // Detect browser language for new accounts
+  const browserLanguage = detectLanguageFromNavigator(navigator.language);
+
+  const baseUrl = getSupabaseUrl();
+  if (!baseUrl) throw new Error('Missing Supabase URL configuration');
+
+  await recordAuthDiagnostic({
+    flowId,
+    step: 'login_fetch_start',
+    status: 'ok',
+    metadata: { region, browserLanguage, redirectPath: '/auth' },
+  });
+
+  const response = await fetch(`${baseUrl}/functions/v1/battlenet-auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, redirectUri, region, browserLanguage, flowId }),
+  });
+
+  const data = await readBattleNetAuthResponse(response);
+  await recordAuthDiagnostic({
+    flowId,
+    step: 'login_fetch_response',
+    status: response.ok ? 'ok' : 'error',
+    errorMessage: response.ok ? null : data?.error || 'Battle.net login failed',
+    metadata: { status: response.status, hasVerifyToken: Boolean(data?.verifyToken), hasAccessToken: Boolean(data?.access_token) },
+  });
+
+  if (!response.ok) {
+    throw new Error(data.error || 'Battle.net login failed');
+  }
+  return data;
+}
+
 const Auth = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -210,39 +247,7 @@ const Auth = () => {
       });
 
       const region = getValidRegion(parsedState.region || storedParams.region);
-      const redirectUri = getRedirectUri('/auth');
-
-      // Detect browser language for new accounts
-      const browserLanguage = detectLanguageFromNavigator(navigator.language);
-      
-      const baseUrl = getSupabaseUrl();
-      if (!baseUrl) throw new Error('Missing Supabase URL configuration');
-
-      await recordAuthDiagnostic({
-        flowId,
-        step: 'login_fetch_start',
-        status: 'ok',
-        metadata: { region, browserLanguage, redirectPath: '/auth' },
-      });
-
-      const response = await fetch(`${baseUrl}/functions/v1/battlenet-auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, redirectUri, region, browserLanguage, flowId }),
-      });
-
-      const data = await readBattleNetAuthResponse(response);
-      await recordAuthDiagnostic({
-        flowId,
-        step: 'login_fetch_response',
-        status: response.ok ? 'ok' : 'error',
-        errorMessage: response.ok ? null : data?.error || 'Battle.net login failed',
-        metadata: { status: response.status, hasVerifyToken: Boolean(data?.verifyToken), hasAccessToken: Boolean(data?.access_token) },
-      });
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Battle.net login failed');
-      }
+      const data = await exchangeLoginCode(code, region, flowId);
 
       if (data.access_token) {
         await recordAuthDiagnostic({ flowId, step: 'set_session_start', status: 'ok' });
@@ -264,19 +269,6 @@ const Auth = () => {
 
         await recordAuthDiagnostic({ flowId, step: 'set_session_success', status: 'ok' });
 
-        completeBattleNetCodeProcessing(code, flowId);
-        cleanupOAuthParams();
-        toast({
-          title: data.isNewUser ? t.auth.accountCreated : t.auth.welcomeBack,
-          description: `${t.battlenet.connected} : ${data.battletag}`,
-        });
-
-        // Redirect new users to profile setup, existing users to guilds
-        if (data.isNewUser) {
-          navigate('/profile?setup=true', { replace: true });
-        } else {
-          navigate('/guilds', { replace: true });
-        }
       } else if (data.verifyToken) {
         await recordAuthDiagnostic({ flowId, step: 'verify_otp_start', status: 'ok' });
         const token_hash = data.verifyToken as string;
@@ -300,19 +292,6 @@ const Auth = () => {
 
         await recordAuthDiagnostic({ flowId, step: 'verify_otp_success', status: 'ok' });
 
-        completeBattleNetCodeProcessing(code, flowId);
-        cleanupOAuthParams();
-        toast({
-          title: data.isNewUser ? t.auth.accountCreated : t.auth.welcomeBack,
-          description: `${t.battlenet.connected} : ${data.battletag}`,
-        });
-
-        // Redirect new users to profile setup, existing users to guilds
-        if (data.isNewUser) {
-          navigate('/profile?setup=true', { replace: true });
-        } else {
-          navigate('/guilds', { replace: true });
-        }
       } else {
         await recordAuthDiagnostic({
           flowId,
@@ -321,6 +300,20 @@ const Auth = () => {
           metadata: { keys: Object.keys(data || {}) },
         });
         throw new Error('Battle.net login returned an invalid response');
+      }
+
+      completeBattleNetCodeProcessing(code, flowId);
+      cleanupOAuthParams();
+      toast({
+        title: data.isNewUser ? t.auth.accountCreated : t.auth.welcomeBack,
+        description: `${t.battlenet.connected} : ${data.battletag}`,
+      });
+
+      // Redirect new users to profile setup, existing users to guilds
+      if (data.isNewUser) {
+        navigate('/profile?setup=true', { replace: true });
+      } else {
+        navigate('/guilds', { replace: true });
       }
     } catch (error: unknown) {
       clearBattleNetCodeProcessing();
@@ -462,7 +455,7 @@ const Auth = () => {
       <PageContainer width="full" className="relative z-10 flex flex-1 flex-col items-center justify-start px-5 pb-4 pt-14 sm:justify-center sm:py-8 sm:pt-20">
         {/* Grid for Card alignment only */}
         <div className="w-full max-w-5xl grid lg:grid-cols-2 gap-8 lg:gap-16 items-center">
-          
+
           {/* Left Column - Branding (visible on lg+) */}
           <div className="hidden lg:flex flex-col items-start gap-6">
             <div className="flex items-center gap-4">
@@ -471,7 +464,7 @@ const Auth = () => {
               </div>
               <h1 className="text-4xl font-display text-foreground">{sm('auth.brand')}</h1>
             </div>
-            
+
             <div className="space-y-4">
               <h2 className="text-3xl font-semibold text-foreground">
                 {t.auth.loginTitle}
@@ -484,7 +477,7 @@ const Auth = () => {
 
           {/* Right Column - Auth Form (Card only for alignment) */}
           <div className="flex w-full flex-col items-center lg:items-stretch">
-            
+
             {/* Mobile Header */}
             <div className="mb-4 text-center lg:hidden">
               <div className="mb-3 flex items-center justify-center gap-3">

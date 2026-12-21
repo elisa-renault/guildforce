@@ -1,11 +1,35 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { Archive, Loader2, Pencil, Play, Plus, Sparkles, Settings, TableIcon, BarChart3, Download, Eye, Lock, Unlock, Clock, UserPlus, MoreVertical, RefreshCw, Columns3 } from 'lucide-react';
+import { useState, useEffect, useMemo, useCallback, useLayoutEffect, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useLanguage } from '@/contexts/LanguageContext';
+
+import type { GuildMainCandidate } from '@/components/guild/GuildMainSelector';
+import type { GuildSeason } from '@/types/seasons';
+
+import { CommitmentToggle, CommitmentStatus } from '@/components/CommitmentToggle';
+import { CosmicBackground } from '@/components/CosmicBackground';
+import { CosmicButton } from '@/components/CosmicButton';
+import { RosterFilters, RosterTable, RosterAnalytics, RosterSelectedTable, type RosterTableColumnId } from '@/components/dashboard';
+import { WishValidationBadge } from '@/components/dashboard/WishValidationBadge';
+import { GlowCard } from '@/components/GlowCard';
+import { GuildWorkspaceShell } from '@/components/guild';
+import { ContextualToolbar } from '@/components/layout/ContextualToolbar';
+import { PageContainer } from '@/components/layout/PageContainer';
+import { RosterSelector, RosterEditDialog } from '@/components/roster';
+import { SeasonSelector, SeasonStateCallout, type PrepareSeasonInput } from '@/components/seasons/SeasonSelector';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { WishFormEditor } from '@/components/wishes/WishFormEditor';
 import { useAuth } from '@/contexts/AuthContext';
-import { useIsAdmin } from '@/hooks/useAdmin';
-import { useToast } from '@/hooks/use-toast';
-import { useIsMobile } from '@/hooks/use-mobile';
-import { supabase } from '@/integrations/supabase/client';
+import { useLanguage } from '@/contexts/LanguageContext';
 import {
   getClassById,
   getLocalizedClassName,
@@ -15,50 +39,29 @@ import {
   type Role,
   wowClasses,
 } from '@/data/wowClasses';
-import { CosmicBackground } from '@/components/CosmicBackground';
-import { CosmicButton } from '@/components/CosmicButton';
-import { ContextualToolbar } from '@/components/layout/ContextualToolbar';
-import { PageContainer } from '@/components/layout/PageContainer';
-import { GuildWorkspaceShell } from '@/components/guild';
-import type { GuildMainCandidate } from '@/components/guild/GuildMainSelector';
-import { RosterFilters, RosterTable, RosterAnalytics, RosterSelectedTable, type RosterTableColumnId } from '@/components/dashboard';
-import { WishValidationBadge } from '@/components/dashboard/WishValidationBadge';
-import { RosterSelector, RosterEditDialog } from '@/components/roster';
-import { SeasonSelector, SeasonStateCallout, type PrepareSeasonInput } from '@/components/seasons/SeasonSelector';
-import { WishFormEditor } from '@/components/wishes/WishFormEditor';
-import { MemberWish, WishData, RosterFilters as RosterFiltersType, RosterSelectionStatus, ValidationStatus } from '@/types/guild';
-import type { GuildSeason } from '@/types/seasons';
-import { Archive, Loader2, Pencil, Play, Plus, Sparkles, Settings, TableIcon, BarChart3, Download, Eye, Lock, Unlock, Clock, UserPlus, MoreVertical, RefreshCw, Columns3 } from 'lucide-react';
-import { exportWishesToCSV } from '@/lib/exportWishes';
-import { findGuildByRouteSlugs } from '@/lib/findGuildByRouteSlugs';
-import { KILL_SWITCH_FEATURE_FLAGS, useKillSwitchFeatureEnabled } from '@/lib/featureFlags';
-import { capturePostHogProductEvent, trackProductEvent } from '@/lib/productEvents';
-import { CommitmentToggle, CommitmentStatus } from '@/components/CommitmentToggle';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { useToast } from '@/hooks/use-toast';
+import { useIsAdmin } from '@/hooks/useAdmin';
 import { formatDateTimeLocalized, formatLabelValue, interpolateMessage } from '@/i18n/format';
 import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
-import { resolveSpecOrder } from '@/lib/wishOrder';
-import { isWishEditingLocked, resolveWishLockState } from '@/lib/wishLock';
+import { supabase } from '@/integrations/supabase/client';
+import { reportClientToastError } from '@/lib/clientErrorReports';
+import { toneCalloutClass, toneTextClass } from '@/lib/design-tokens';
+import { exportWishesToCSV } from '@/lib/exportWishes';
+import { KILL_SWITCH_FEATURE_FLAGS, useKillSwitchFeatureEnabled } from '@/lib/featureFlags';
+import { findGuildByRouteSlugs } from '@/lib/findGuildByRouteSlugs';
+import log from '@/lib/logger';
+import { capturePostHogProductEvent, trackProductEvent } from '@/lib/productEvents';
+import { formatRealmDisplayName } from '@/lib/realms';
+import { getRosterSelectionErrorKind, getRosterSelectionErrorMessage } from '@/lib/rosterSelectionErrors';
 import { isSeasonFilteringEnabled, isSeasonSchemaUnavailable, type SeasonSupportMode } from '@/lib/seasonSupport';
 import { getSelectedValidatedMembers } from '@/lib/selectedValidatedMembers';
-import { getRosterSelectionErrorKind, getRosterSelectionErrorMessage } from '@/lib/rosterSelectionErrors';
-import { toneCalloutClass, toneTextClass } from '@/lib/design-tokens';
 import { cn } from '@/lib/utils';
+import { isWishEditingLocked, resolveWishLockState } from '@/lib/wishLock';
+import { resolveSpecOrder } from '@/lib/wishOrder';
 import { resolveCurrentWowSeasonName } from '@/lib/wowSeasonName';
-import { formatRealmDisplayName } from '@/lib/realms';
-import log from '@/lib/logger';
-import { reportClientToastError } from '@/lib/clientErrorReports';
-import { GlowCard } from '@/components/GlowCard';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { MemberWish, WishData, RosterFilters as RosterFiltersType, RosterSelectionStatus, ValidationStatus } from '@/types/guild';
+
 
 // Max wishes = number of WoW classes
 const MAX_WISHES = wowClasses.length;
@@ -146,6 +149,33 @@ interface RosterSeasonHistoryRow {
   payload: Record<string, unknown> | null;
 }
 
+// A refresh reads the latest URL, permissions and error context, but writes to the
+// same state. Only the request keys in the effects below should initiate a reload.
+function useRosterReload<T extends unknown[]>(load: (...args: T) => Promise<void>) {
+  const latest = useRef(load);
+  useLayoutEffect(() => {
+    latest.current = load;
+  }, [load]);
+  return useCallback((...args: T) => latest.current(...args), []);
+}
+
+const getSelectionFields = (selection?: RosterMemberSelectionRow) => ({
+  selectionStatus: selection?.selection_status || 'undecided',
+  selectionReasonCode: selection?.reason_code || null,
+  selectionComment: selection?.comment || null,
+  selectionDecidedBy: selection?.decided_by || null,
+  selectionDecidedAt: selection?.decided_at || null,
+  selectionUpdatedAt: selection?.updated_at || null,
+});
+
+const getSeasonSelectionFields = (seasonRow?: RosterSeasonTableRow) => ({
+  selectionStatus: seasonRow?.selection_status,
+  selectionReasonCode: seasonRow?.selection_reason_code,
+  selectionComment: seasonRow?.selection_comment,
+  selectionDecidedBy: seasonRow?.selection_decided_by,
+  selectionDecidedAt: seasonRow?.selection_decided_at,
+  selectionUpdatedAt: seasonRow?.selection_updated_at,
+});
 const RosterWishes = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -477,53 +507,57 @@ const RosterWishes = () => {
     setGuildId(foundGuildId);
     setGuild({ name: matchedGuild.name, server: matchedGuild.server, region: matchedGuild.region || 'eu', faction: matchedGuild.faction, avatar_url: matchedGuild.avatar_url });
 
-    // Check if user is a member of this guild
-    const { data: membershipData, error: membershipError } = await supabase
-      .from('guild_members')
-      .select('role')
-      .eq('guild_id', foundGuildId)
-      .eq('user_id', user.id)
-      .maybeSingle();
+    const loadGuildPermissions = async () => {
+      // Check if user is a member of this guild
+      const { data: membershipData, error: membershipError } = await supabase
+        .from('guild_members')
+        .select('role')
+        .eq('guild_id', foundGuildId)
+        .eq('user_id', user.id)
+        .maybeSingle();
 
-    // If not a member but is global admin, allow read-only access
-    if (membershipError || !membershipData) {
-      if (isGlobalAdmin) {
-        setIsAdminReadOnly(true);
-        setIsGM(false);
-        setCanManageWishes(false);
-        setCanManageMembers(false);
-        setHasSettingsPermission(true);
+      // If not a member but is global admin, allow read-only access
+      if (membershipError || !membershipData) {
+        if (isGlobalAdmin) {
+          setIsAdminReadOnly(true);
+          setIsGM(false);
+          setCanManageWishes(false);
+          setCanManageMembers(false);
+          setHasSettingsPermission(true);
+        } else {
+          navigate('/guilds');
+          return false;
+        }
       } else {
-        navigate('/guilds');
-        return;
+        const userIsGM = membershipData.role === 'gm';
+        setIsGM(userIsGM);
+
+        // Check manage_wishes permission
+        const { data: wishPerm } = await supabase.rpc('has_guild_permission', {
+          p_guild_id: foundGuildId,
+          p_permission: 'manage_wishes',
+          p_user_id: user.id,
+        });
+        setCanManageWishes(!!userIsGM || !!wishPerm);
+
+        const { data: membersPerm } = await supabase.rpc('has_guild_permission', {
+          p_guild_id: foundGuildId,
+          p_permission: 'manage_members',
+          p_user_id: user.id,
+        });
+        setCanManageMembers(!!userIsGM || !!membersPerm);
+
+        // Check settings permissions
+        const { data: settingsPerm } = await supabase.rpc('has_guild_permission', {
+          p_guild_id: foundGuildId,
+          p_permission: 'view_activity_log',
+          p_user_id: user.id,
+        });
+        setHasSettingsPermission(!!userIsGM || !!wishPerm || !!settingsPerm);
       }
-    } else {
-      const userIsGM = membershipData.role === 'gm';
-      setIsGM(userIsGM);
-
-      // Check manage_wishes permission
-      const { data: wishPerm } = await supabase.rpc('has_guild_permission', {
-        p_guild_id: foundGuildId,
-        p_permission: 'manage_wishes',
-        p_user_id: user.id,
-      });
-      setCanManageWishes(!!userIsGM || !!wishPerm);
-
-      const { data: membersPerm } = await supabase.rpc('has_guild_permission', {
-        p_guild_id: foundGuildId,
-        p_permission: 'manage_members',
-        p_user_id: user.id,
-      });
-      setCanManageMembers(!!userIsGM || !!membersPerm);
-
-      // Check settings permissions
-      const { data: settingsPerm } = await supabase.rpc('has_guild_permission', {
-        p_guild_id: foundGuildId,
-        p_permission: 'view_activity_log',
-        p_user_id: user.id,
-      });
-      setHasSettingsPermission(!!userIsGM || !!wishPerm || !!settingsPerm);
-    }
+      return true;
+    };
+    if (!await loadGuildPermissions()) return;
 
     // Fetch rosters and check access (for both members and admin read-only)
     const { data: rostersData } = await supabase
@@ -572,33 +606,37 @@ const RosterWishes = () => {
       );
       setRosters(rostersWithAccess);
 
-      // Select requested roster from URL, default roster, or first accessible.
-      const requestedRosterId = searchParams.get('rosterId');
-      const hasPersonalEditIntent = searchParams.get('edit') === 'my-wishes';
-      const requestedRosterById = requestedRosterId
-        ? rostersWithAccess.find((roster) => roster.id === requestedRosterId)
-        : null;
-      const requestedRoster = requestedRosterId
-        ? requestedRosterById && requestedRosterById.hasAccess ? requestedRosterById : null
-        : null;
-      const defaultRoster =
-        requestedRoster ||
-        rostersWithAccess.find(r => r.is_default && r.hasAccess) ||
-        rostersWithAccess.find(r => r.hasAccess);
-      if (defaultRoster) {
-        const next = new URLSearchParams(searchParams);
-        next.set('rosterId', defaultRoster.id);
-        if (hasPersonalEditIntent && requestedRosterId && requestedRosterId !== defaultRoster.id) {
-          next.delete('edit');
+      const selectAccessibleRoster = async () => {
+        // Select requested roster from URL, default roster, or first accessible.
+        const requestedRosterId = searchParams.get('rosterId');
+        const hasPersonalEditIntent = searchParams.get('edit') === 'my-wishes';
+        const requestedRosterById = requestedRosterId
+          ? rostersWithAccess.find((roster) => roster.id === requestedRosterId)
+          : null;
+        const requestedRoster = requestedRosterId
+          ? requestedRosterById && requestedRosterById.hasAccess ? requestedRosterById : null
+          : null;
+        const defaultRoster =
+          requestedRoster ||
+          rostersWithAccess.find(r => r.is_default && r.hasAccess) ||
+          rostersWithAccess.find(r => r.hasAccess);
+        if (defaultRoster) {
+          const next = new URLSearchParams(searchParams);
+          next.set('rosterId', defaultRoster.id);
+          if (hasPersonalEditIntent && requestedRosterId && requestedRosterId !== defaultRoster.id) {
+            next.delete('edit');
+          }
+          if (selectedRosterId !== defaultRoster.id) {
+            setSelectedRosterId(defaultRoster.id);
+          }
+          if (next.toString() !== searchParams.toString()) {
+            setSearchParams(next, { replace: true });
+          }
+          await fetchSeasons(foundGuildId, defaultRoster.id);
         }
-        if (selectedRosterId !== defaultRoster.id) {
-          setSelectedRosterId(defaultRoster.id);
-        }
-        if (next.toString() !== searchParams.toString()) {
-          setSearchParams(next, { replace: true });
-        }
-        await fetchSeasons(foundGuildId, defaultRoster.id);
-      }
+        return { defaultRoster, requestedRosterById };
+      };
+      const { defaultRoster, requestedRosterById } = await selectAccessibleRoster();
       if (!defaultRoster) {
         const fallbackRoster = requestedRosterById || rostersWithAccess[0] || null;
         if (selectedRosterId !== (fallbackRoster?.id || null)) {
@@ -636,184 +674,203 @@ const RosterWishes = () => {
         return;
       }
 
-      const seasonFilteringEnabled = isSeasonFilteringEnabled(seasonSupportMode, selectedSeasonId);
-      const hasPersonalEditIntent = searchParams.get('edit') === 'my-wishes';
+      const loadVisibleMembers = async () => {
+        const seasonFilteringEnabled = isSeasonFilteringEnabled(seasonSupportMode, selectedSeasonId);
+        const hasPersonalEditIntent = searchParams.get('edit') === 'my-wishes';
+        const privateMemberSeason = seasonFilteringEnabled
+          && !!seasons.find((season) => season.id === selectedSeasonId)?.hide_member_wishes
+          && !canManageWishes;
+        if (seasonFilteringEnabled && canManageWishes && !isAdminReadOnly) {
+          const { error: materializeError } = await supabase.rpc('materialize_roster_season_members', {
+            p_roster_id: selectedRosterId,
+            p_season_id: selectedSeasonId!,
+          });
+          if (materializeError && !isSeasonSchemaUnavailable(materializeError)) {
+            logRosterSeasonError('materialize_roster_season_members_failed', materializeError, {
+              rpc: 'materialize_roster_season_members',
+              canManageWishes,
+              isAdminReadOnly,
+            });
+          }
+        }
+
+        const { data: membersData } = await supabase
+          .from('guild_members')
+          .select('user_id, status, wishes_locked, role')
+          .eq('guild_id', guildId);
+
+        const safeMembers = privateMemberSeason
+          ? (membersData || []).filter((member) => member.user_id === user?.id)
+          : membersData || [];
+        const shouldEnsureCurrentUserRow = hasPersonalEditIntent
+          && !!user
+          && (!selectedRoster || selectedRoster.hasAccess || isAdminReadOnly);
+        const userIds = [
+          ...new Set([
+            ...safeMembers.map(m => m.user_id),
+            ...(shouldEnsureCurrentUserRow && user ? [user.id] : []),
+          ]),
+        ];
+        return { safeMembers, userIds, privateMemberSeason, seasonFilteringEnabled, shouldEnsureCurrentUserRow };
+      };
       if (seasonSupportMode === 'enabled' && !selectedSeasonId) {
         setMembers([]);
         setExternalCandidates([]);
         return;
       }
-      const privateMemberSeason = seasonFilteringEnabled
-        && !!seasons.find((season) => season.id === selectedSeasonId)?.hide_member_wishes
-        && !canManageWishes;
-      if (seasonFilteringEnabled && canManageWishes && !isAdminReadOnly) {
-        const { error: materializeError } = await supabase.rpc('materialize_roster_season_members', {
-          p_roster_id: selectedRosterId,
-          p_season_id: selectedSeasonId!,
+      const { safeMembers, userIds, privateMemberSeason, seasonFilteringEnabled, shouldEnsureCurrentUserRow } =
+        await loadVisibleMembers();
+
+      const loadWishData = async () => {
+        const { data: profiles } = userIds.length > 0
+          ? await supabase
+              .from('profiles')
+              .select('id, username, main_character_name')
+              .in('id', userIds)
+          : { data: [] };
+
+        const { data: effectiveMains } = await supabase.rpc('get_guild_member_main_characters', {
+          p_guild_id: guildId,
         });
-        if (materializeError && !isSeasonSchemaUnavailable(materializeError)) {
-          logRosterSeasonError('materialize_roster_season_members_failed', materializeError, {
-            rpc: 'materialize_roster_season_members',
-            canManageWishes,
-            isAdminReadOnly,
+        const effectiveMainByUserId = new Map((effectiveMains || []).map((row) => [row.user_id, row]));
+
+        const { data: intentData } = userIds.length > 0 && seasonFilteringEnabled
+          ? await supabase
+              .from('guild_season_member_intents')
+              .select('user_id, commitment_status')
+              .eq('guild_id', guildId)
+              .eq('roster_id', selectedRosterId)
+              .eq('season_id', selectedSeasonId!)
+              .in('user_id', userIds)
+          : { data: [] };
+        const intentByUserId = new Map((intentData || []).map((intent) => [intent.user_id, intent.commitment_status]));
+
+        // Filter wishes by selected roster
+        let wishesQuery = supabase
+          .from('class_wishes')
+          .select('user_id, choice_index, class_id, spec_ids, spec_order, comment, validation_status, validated_by, validated_at')
+          .eq('guild_id', guildId)
+          .eq('roster_id', selectedRosterId);
+        if (seasonFilteringEnabled) {
+          wishesQuery = wishesQuery.eq('season_id', selectedSeasonId!);
+        }
+        const { data: wishesData } = await wishesQuery;
+
+        // External wishes and candidate pool (members in roster cache not yet linked to a Guildforce account)
+        let externalWishesQuery = supabase
+          .from('external_member_wishes')
+          .select('id, roster_cache_id, class_id, spec_ids, spec_order, comment, commitment_status, validation_status, validated_by, validated_at')
+          .eq('guild_id', guildId)
+          .eq('roster_id', selectedRosterId);
+        if (seasonFilteringEnabled) {
+          externalWishesQuery = externalWishesQuery.eq('season_id', selectedSeasonId!);
+        }
+        const { data: externalWishesData } = await externalWishesQuery;
+        return { profiles, effectiveMainByUserId, intentData, intentByUserId, wishesData, externalWishesData };
+      };
+      const { profiles, effectiveMainByUserId, intentData, intentByUserId, wishesData, externalWishesData } =
+        await loadWishData();
+
+      const loadRosterAccess = async () => {
+        const { data: rosterCacheData } = await supabase
+          .from('guild_roster_cache')
+          .select('id, character_name, character_realm, character_realm_slug, matched_user_id, rank_index')
+          .eq('guild_id', guildId);
+
+        const { data: rosterAccessRulesData } = await supabase
+          .from('roster_access_rules')
+          .select('access_type, user_id, min_rank_index, max_rank_index')
+          .eq('roster_id', selectedRosterId);
+        const rosterAccessRules = (rosterAccessRulesData || []) as RosterAccessRuleRow[];
+        const explicitUserIds = new Set(
+          rosterAccessRules
+            .filter((rule) => rule.access_type === 'user' && !!rule.user_id)
+            .map((rule) => rule.user_id as string),
+        );
+        const rankRules = rosterAccessRules.filter((rule) => rule.access_type === 'rank');
+        const isRankInRosterScope = (rankIndex: number | null | undefined) =>
+          rankIndex !== null && rankIndex !== undefined && rankRules.some((rule) => {
+            const minRank = rule.min_rank_index ?? 0;
+            const maxRank = rule.max_rank_index ?? minRank;
+            return rankIndex >= minRank && rankIndex <= maxRank;
+          });
+
+        const bestRankByUserId = new Map<string, number>();
+        (rosterCacheData || []).forEach((row) => {
+          if (!row.matched_user_id || row.rank_index === null || row.rank_index === undefined) return;
+          const currentRank = bestRankByUserId.get(row.matched_user_id);
+          if (currentRank === undefined || row.rank_index < currentRank) {
+            bestRankByUserId.set(row.matched_user_id, row.rank_index);
+          }
+        });
+
+        const { data: selectionRows, error: selectionError } = await supabase.rpc(
+          'get_roster_member_selection',
+          seasonFilteringEnabled
+            ? { p_roster_id: selectedRosterId, p_season_id: selectedSeasonId! }
+            : { p_roster_id: selectedRosterId }
+        );
+        if (selectionError && !isSeasonSchemaUnavailable(selectionError)) {
+          logRosterSeasonError('get_roster_member_selection_failed', selectionError, {
+            rpc: 'get_roster_member_selection',
           });
         }
-      }
 
-      const { data: membersData } = await supabase
-        .from('guild_members')
-        .select('user_id, status, wishes_locked, role')
-        .eq('guild_id', guildId);
+        const selectionList = (selectionRows || []) as RosterMemberSelectionRow[];
+        const selectionsByUserId = new Map(
+          selectionList
+            .filter((row) => !!row.user_id)
+            .map((row) => [row.user_id as string, row])
+        );
+        const selectionsByRosterCacheId = new Map(
+          selectionList
+            .filter((row) => !!row.roster_cache_id)
+            .map((row) => [row.roster_cache_id as string, row])
+        );
+        return { rosterCacheData, explicitUserIds, bestRankByUserId, isRankInRosterScope, selectionsByUserId, selectionsByRosterCacheId };
+      };
+      const { rosterCacheData, explicitUserIds, bestRankByUserId, isRankInRosterScope, selectionsByUserId, selectionsByRosterCacheId } =
+        await loadRosterAccess();
 
-      const safeMembers = privateMemberSeason
-        ? (membersData || []).filter((member) => member.user_id === user?.id)
-        : membersData || [];
-      const shouldEnsureCurrentUserRow = hasPersonalEditIntent
-        && !!user
-        && (!selectedRoster || selectedRoster.hasAccess || isAdminReadOnly);
-      const userIds = [
-        ...new Set([
-          ...safeMembers.map(m => m.user_id),
-          ...(shouldEnsureCurrentUserRow && user ? [user.id] : []),
-        ]),
-      ];
-
-      const { data: profiles } = userIds.length > 0
-        ? await supabase
-            .from('profiles')
-            .select('id, username, main_character_name')
-            .in('id', userIds)
-        : { data: [] };
-
-      const { data: effectiveMains } = await supabase.rpc('get_guild_member_main_characters', {
-        p_guild_id: guildId,
-      });
-      const effectiveMainByUserId = new Map((effectiveMains || []).map((row) => [row.user_id, row]));
-
-      const { data: intentData } = userIds.length > 0 && seasonFilteringEnabled
-        ? await supabase
-            .from('guild_season_member_intents')
-            .select('user_id, commitment_status')
-            .eq('guild_id', guildId)
-            .eq('roster_id', selectedRosterId)
-            .eq('season_id', selectedSeasonId!)
-            .in('user_id', userIds)
-        : { data: [] };
-      const intentByUserId = new Map((intentData || []).map((intent) => [intent.user_id, intent.commitment_status]));
-
-      // Filter wishes by selected roster
-      let wishesQuery = supabase
-        .from('class_wishes')
-        .select('user_id, choice_index, class_id, spec_ids, spec_order, comment, validation_status, validated_by, validated_at')
-        .eq('guild_id', guildId)
-        .eq('roster_id', selectedRosterId);
-      if (seasonFilteringEnabled) {
-        wishesQuery = wishesQuery.eq('season_id', selectedSeasonId!);
-      }
-      const { data: wishesData } = await wishesQuery;
-
-      // External wishes and candidate pool (members in roster cache not yet linked to a Guildforce account)
-      let externalWishesQuery = supabase
-        .from('external_member_wishes')
-        .select('id, roster_cache_id, class_id, spec_ids, spec_order, comment, commitment_status, validation_status, validated_by, validated_at')
-        .eq('guild_id', guildId)
-        .eq('roster_id', selectedRosterId);
-      if (seasonFilteringEnabled) {
-        externalWishesQuery = externalWishesQuery.eq('season_id', selectedSeasonId!);
-      }
-      const { data: externalWishesData } = await externalWishesQuery;
-
-      const { data: rosterCacheData } = await supabase
-        .from('guild_roster_cache')
-        .select('id, character_name, character_realm, character_realm_slug, matched_user_id, rank_index')
-        .eq('guild_id', guildId);
-
-      const { data: rosterAccessRulesData } = await supabase
-        .from('roster_access_rules')
-        .select('access_type, user_id, min_rank_index, max_rank_index')
-        .eq('roster_id', selectedRosterId);
-      const rosterAccessRules = (rosterAccessRulesData || []) as RosterAccessRuleRow[];
-      const explicitUserIds = new Set(
-        rosterAccessRules
-          .filter((rule) => rule.access_type === 'user' && !!rule.user_id)
-          .map((rule) => rule.user_id as string),
-      );
-      const rankRules = rosterAccessRules.filter((rule) => rule.access_type === 'rank');
-      const isRankInRosterScope = (rankIndex: number | null | undefined) =>
-        rankIndex !== null && rankIndex !== undefined && rankRules.some((rule) => {
-          const minRank = rule.min_rank_index ?? 0;
-          const maxRank = rule.max_rank_index ?? minRank;
-          return rankIndex >= minRank && rankIndex <= maxRank;
-        });
-
-      const bestRankByUserId = new Map<string, number>();
-      (rosterCacheData || []).forEach((row) => {
-        if (!row.matched_user_id || row.rank_index === null || row.rank_index === undefined) return;
-        const currentRank = bestRankByUserId.get(row.matched_user_id);
-        if (currentRank === undefined || row.rank_index < currentRank) {
-          bestRankByUserId.set(row.matched_user_id, row.rank_index);
+      const loadSeasonDetails = async () => {
+        const { data: seasonTableRows, error: seasonTableError } = seasonFilteringEnabled
+          ? await supabase.rpc('get_roster_season_table', {
+              p_roster_id: selectedRosterId,
+              p_season_id: selectedSeasonId!,
+            })
+          : { data: null, error: null };
+        if (seasonTableError && !isSeasonSchemaUnavailable(seasonTableError)) {
+          logRosterSeasonError('get_roster_season_table_failed', seasonTableError, {
+            rpc: 'get_roster_season_table',
+          });
         }
-      });
+        const seasonTableList = (seasonTableRows || []) as RosterSeasonTableRow[];
+        const seasonTableByUserId = new Map(
+          seasonTableList.filter((row) => !!row.user_id).map((row) => [row.user_id as string, row])
+        );
+        const seasonTableByRosterCacheId = new Map(
+          seasonTableList.filter((row) => !!row.roster_cache_id).map((row) => [row.roster_cache_id as string, row])
+        );
+        // Fetch validator profiles if there are any
+        const validatorIds = [
+          ...new Set([
+            ...(wishesData?.filter(w => w.validated_by).map(w => w.validated_by) || []),
+            ...(externalWishesData?.filter(w => w.validated_by).map(w => w.validated_by) || []),
+            ...seasonTableList.flatMap((row) => {
+              const rowWishes = Array.isArray(row.wishes) ? row.wishes as Array<{ validated_by?: string | null }> : [];
+              return rowWishes.map((wish) => wish.validated_by).filter(Boolean) as string[];
+            }),
+          ]),
+        ];
+        const { data: validatorProfiles } = validatorIds.length > 0
+          ? await supabase.from('profiles').select('id, username').in('id', validatorIds)
+          : { data: [] };
 
-      const { data: selectionRows, error: selectionError } = await supabase.rpc(
-        'get_roster_member_selection',
-        seasonFilteringEnabled
-          ? { p_roster_id: selectedRosterId, p_season_id: selectedSeasonId! }
-          : { p_roster_id: selectedRosterId }
-      );
-      if (selectionError && !isSeasonSchemaUnavailable(selectionError)) {
-        logRosterSeasonError('get_roster_member_selection_failed', selectionError, {
-          rpc: 'get_roster_member_selection',
-        });
-      }
-
-      const selectionList = (selectionRows || []) as RosterMemberSelectionRow[];
-      const selectionsByUserId = new Map(
-        selectionList
-          .filter((row) => !!row.user_id)
-          .map((row) => [row.user_id as string, row])
-      );
-      const selectionsByRosterCacheId = new Map(
-        selectionList
-          .filter((row) => !!row.roster_cache_id)
-          .map((row) => [row.roster_cache_id as string, row])
-      );
-
-      const { data: seasonTableRows, error: seasonTableError } = seasonFilteringEnabled
-        ? await supabase.rpc('get_roster_season_table', {
-            p_roster_id: selectedRosterId,
-            p_season_id: selectedSeasonId!,
-          })
-        : { data: null, error: null };
-      if (seasonTableError && !isSeasonSchemaUnavailable(seasonTableError)) {
-        logRosterSeasonError('get_roster_season_table_failed', seasonTableError, {
-          rpc: 'get_roster_season_table',
-        });
-      }
-      const seasonTableList = (seasonTableRows || []) as RosterSeasonTableRow[];
-      const seasonTableByUserId = new Map(
-        seasonTableList.filter((row) => !!row.user_id).map((row) => [row.user_id as string, row])
-      );
-      const seasonTableByRosterCacheId = new Map(
-        seasonTableList.filter((row) => !!row.roster_cache_id).map((row) => [row.roster_cache_id as string, row])
-      );
-      // Fetch validator profiles if there are any
-      const validatorIds = [
-        ...new Set([
-          ...(wishesData?.filter(w => w.validated_by).map(w => w.validated_by) || []),
-          ...(externalWishesData?.filter(w => w.validated_by).map(w => w.validated_by) || []),
-          ...seasonTableList.flatMap((row) => {
-            const rowWishes = Array.isArray(row.wishes) ? row.wishes as Array<{ validated_by?: string | null }> : [];
-            return rowWishes.map((wish) => wish.validated_by).filter(Boolean) as string[];
-          }),
-        ]),
-      ];
-      const { data: validatorProfiles } = validatorIds.length > 0
-        ? await supabase.from('profiles').select('id, username').in('id', validatorIds)
-        : { data: [] };
-
-      const profilesById = new Map((profiles || []).map((p) => [p.id, p]));
-      const validatorById = new Map((validatorProfiles || []).map((p) => [p.id, p.username]));
+        const profilesById = new Map((profiles || []).map((p) => [p.id, p]));
+        const validatorById = new Map((validatorProfiles || []).map((p) => [p.id, p.username]));
+        return { seasonTableByUserId, seasonTableByRosterCacheId, profilesById, validatorById };
+      };
+      const { seasonTableByUserId, seasonTableByRosterCacheId, profilesById, validatorById } = await loadSeasonDetails();
       const wishUserIds = new Set((wishesData || []).map((wish) => wish.user_id));
       const intentUserIds = new Set((intentData || []).map((intent) => intent.user_id));
       const selectionUserIds = new Set(selectionsByUserId.keys());
@@ -895,74 +952,84 @@ const RosterWishes = () => {
           status: intentByUserId.get(m.user_id) || (seasonFilteringEnabled ? 'undecided' : m.status),
           wishes_locked: m.wishes_locked,
           wishes: visibleWishes.sort((a, b) => a.choice_index - b.choice_index),
-          selectionStatus: selection?.selection_status || 'undecided',
-          selectionReasonCode: selection?.reason_code || null,
-          selectionComment: selection?.comment || null,
-          selectionDecidedBy: selection?.decided_by || null,
-          selectionDecidedAt: selection?.decided_at || null,
-          selectionUpdatedAt: selection?.updated_at || null,
+          ...getSelectionFields(selection),
           seasonOutcome: seasonRow?.outcome || null,
         };
       });
 
-      if (shouldEnsureCurrentUserRow && user && !mergedMembers.some((member) => member.id === user.id)) {
-        const seasonRow = seasonTableByUserId.get(user.id);
-        const selection = selectionsByUserId.get(user.id);
-        const fallbackProfile = profilesById.get(user.id) || (profile?.id === user.id ? profile : null);
-        const fallbackCache = (rosterCacheData || [])
-          .filter((row) => row.matched_user_id === user.id)
-          .sort((a, b) => {
-            const leftRank = a.rank_index ?? Number.MAX_SAFE_INTEGER;
-            const rightRank = b.rank_index ?? Number.MAX_SAFE_INTEGER;
-            if (leftRank !== rightRank) return leftRank - rightRank;
-            return a.character_name.localeCompare(b.character_name, language);
-          })[0];
+      const includePersonalEditRow = () => {
+        if (shouldEnsureCurrentUserRow && user && !mergedMembers.some((member) => member.id === user.id)) {
+          const seasonRow = seasonTableByUserId.get(user.id);
+          const selection = selectionsByUserId.get(user.id);
+          const fallbackProfile = profilesById.get(user.id) || (profile?.id === user.id ? profile : null);
+          const fallbackCache = (rosterCacheData || [])
+            .filter((row) => row.matched_user_id === user.id)
+            .sort((a, b) => {
+              const leftRank = a.rank_index ?? Number.MAX_SAFE_INTEGER;
+              const rightRank = b.rank_index ?? Number.MAX_SAFE_INTEGER;
+              if (leftRank !== rightRank) return leftRank - rightRank;
+              return a.character_name.localeCompare(b.character_name, language);
+            })[0];
 
-        if (seasonRow || fallbackProfile || fallbackCache) {
-          const memberWishes = seasonFilteringEnabled
-            ? mapSeasonWishes(seasonRow)
-            : mapLinkedWishes(user.id);
-          const visibleWishes = memberWishes.length > 0 ? memberWishes : mapLinkedWishes(user.id);
-          const cacheMainCharacter = fallbackCache
-            ? [
-                fallbackCache.character_name,
-                formatRealmDisplayName(fallbackCache.character_realm, fallbackCache.character_realm_slug),
-              ]
-                .filter(Boolean)
-                .join(' - ')
-            : null;
-          const seasonMainCharacter = seasonRow?.character_name
-            ? [
-                seasonRow.character_name,
-                seasonRow.realm,
-              ]
-                .filter(Boolean)
-                .join(' - ')
-            : null;
-          mergedMembers = [
-            ...mergedMembers,
-            {
-              id: user.id,
-              seasonMemberId: seasonRow?.season_member_id || null,
-              username: seasonRow?.display_name || fallbackProfile?.username || profile?.username || user.email || 'Unknown',
-              mainCharacterName: seasonMainCharacter
-                || cacheMainCharacter
-                || getProfileMainCharacterDisplay(fallbackProfile?.main_character_name || profile?.main_character_name),
-              rankIndex: seasonRow?.rank_index ?? fallbackCache?.rank_index ?? null,
-              status: intentByUserId.get(user.id) || (seasonFilteringEnabled ? 'undecided' : 'potential'),
-              wishes_locked: false,
-              wishes: visibleWishes.sort((a, b) => a.choice_index - b.choice_index),
-              selectionStatus: seasonRow?.selection_status || selection?.selection_status || 'undecided',
-              selectionReasonCode: seasonRow?.selection_reason_code || selection?.reason_code || null,
-              selectionComment: seasonRow?.selection_comment || selection?.comment || null,
-              selectionDecidedBy: seasonRow?.selection_decided_by || selection?.decided_by || null,
-              selectionDecidedAt: seasonRow?.selection_decided_at || selection?.decided_at || null,
-              selectionUpdatedAt: seasonRow?.selection_updated_at || selection?.updated_at || null,
-              seasonOutcome: seasonRow?.outcome || null,
-            },
-          ];
+          if (seasonRow || fallbackProfile || fallbackCache) {
+            const getFallbackIdentity = () => {
+              const cacheMainCharacter = fallbackCache
+                ? [
+                    fallbackCache.character_name,
+                    formatRealmDisplayName(fallbackCache.character_realm, fallbackCache.character_realm_slug),
+                  ]
+                    .filter(Boolean)
+                    .join(' - ')
+                : null;
+              const seasonMainCharacter = seasonRow?.character_name
+                ? [
+                    seasonRow.character_name,
+                    seasonRow.realm,
+                  ]
+                    .filter(Boolean)
+                    .join(' - ')
+                : null;
+              return {
+                username: seasonRow?.display_name || fallbackProfile?.username || profile?.username || user.email || 'Unknown',
+                mainCharacterName: seasonMainCharacter
+                  || cacheMainCharacter
+                  || getProfileMainCharacterDisplay(fallbackProfile?.main_character_name || profile?.main_character_name),
+                rankIndex: seasonRow?.rank_index ?? fallbackCache?.rank_index ?? null,
+              };
+            };
+            const getFallbackSelection = () => {
+              const season = getSeasonSelectionFields(seasonRow);
+              const fallback = getSelectionFields(selection);
+              return {
+                selectionStatus: season.selectionStatus || fallback.selectionStatus,
+                selectionReasonCode: season.selectionReasonCode || fallback.selectionReasonCode,
+                selectionComment: season.selectionComment || fallback.selectionComment,
+                selectionDecidedBy: season.selectionDecidedBy || fallback.selectionDecidedBy,
+                selectionDecidedAt: season.selectionDecidedAt || fallback.selectionDecidedAt,
+                selectionUpdatedAt: season.selectionUpdatedAt || fallback.selectionUpdatedAt,
+              };
+            };
+            const memberWishes = seasonFilteringEnabled
+              ? mapSeasonWishes(seasonRow)
+              : mapLinkedWishes(user.id);
+            const visibleWishes = memberWishes.length > 0 ? memberWishes : mapLinkedWishes(user.id);
+            mergedMembers = [
+              ...mergedMembers,
+              {
+                id: user.id,
+                seasonMemberId: seasonRow?.season_member_id || null,
+                ...getFallbackIdentity(),
+                ...getFallbackSelection(),
+                status: intentByUserId.get(user.id) || (seasonFilteringEnabled ? 'undecided' : 'potential'),
+                wishes_locked: false,
+                wishes: visibleWishes.sort((a, b) => a.choice_index - b.choice_index),
+                seasonOutcome: seasonRow?.outcome || null,
+              },
+            ];
+          }
         }
-      }
+      };
+      includePersonalEditRow();
 
       const externalByCache = new Map((externalWishesData || []).map((w) => [w.roster_cache_id, w as ExternalWishRow]));
       const externalMembers: MemberWish[] = privateMemberSeason ? [] : (rosterCacheData || [])
@@ -996,12 +1063,7 @@ const RosterWishes = () => {
             externalWishId: ext.id,
             rosterCacheId: row.id,
             wishes: externalWishes,
-            selectionStatus: selection?.selection_status || 'undecided',
-            selectionReasonCode: selection?.reason_code || null,
-            selectionComment: selection?.comment || null,
-            selectionDecidedBy: selection?.decided_by || null,
-            selectionDecidedAt: selection?.decided_at || null,
-            selectionUpdatedAt: selection?.updated_at || null,
+            ...getSelectionFields(selection),
             seasonOutcome: seasonRow?.outcome || null,
           }];
         });
@@ -1024,15 +1086,8 @@ const RosterWishes = () => {
     }
   };
 
-  useEffect(() => {
-    if (authLoading) return;
-    if (!user || !regionSlug || !serverSlug || !guildSlug) {
-      navigate('/auth');
-      return;
-    }
-    // Wait for admin check to complete
-    if (adminLoading) return;
-    fetchData().catch((error: unknown) => {
+  const reloadGuild = useRosterReload(async () => {
+    await fetchData().catch((error: unknown) => {
       logRosterSeasonError('initial_fetch_failed', error);
       setLoading(false);
       setWishesLoading(false);
@@ -1041,20 +1096,35 @@ const RosterWishes = () => {
       });
       toast({ title: t.errors.generic, description: getErrorMessage(error), variant: 'destructive' });
     });
-  }, [user, authLoading, regionSlug, serverSlug, guildSlug, navigate, adminLoading, isGlobalAdmin, rosterSeasonsEnabled]);
+  });
+  const reloadWishes = useRosterReload(fetchWishes);
+  const reloadSeasons = useRosterReload(async (currentGuildId: string, rosterId: string) => {
+    await fetchSeasons(currentGuildId, rosterId);
+  });
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!user || !regionSlug || !serverSlug || !guildSlug) {
+      navigate('/auth');
+      return;
+    }
+    // Wait for admin check to complete
+    if (adminLoading) return;
+    void reloadGuild();
+  }, [reloadGuild, user, authLoading, regionSlug, serverSlug, guildSlug, navigate, adminLoading, isGlobalAdmin, rosterSeasonsEnabled]);
 
   useEffect(() => {
     if (guildId && selectedRosterId && (seasonSupportMode === 'legacy' || selectedSeasonId)) {
-      fetchWishes();
+      void reloadWishes();
     } else if (guildId && !selectedRosterId) {
       setWishesLoading(false);
     }
-  }, [guildId, selectedRosterId, selectedSeasonId, seasonSupportMode, guildMainRefreshNonce]);
+  }, [reloadWishes, guildId, selectedRosterId, selectedSeasonId, seasonSupportMode, guildMainRefreshNonce]);
 
   useEffect(() => {
     if (!guildId || !selectedRosterId || seasonSupportMode === 'legacy') return;
-    fetchSeasons(guildId, selectedRosterId);
-  }, [guildId, selectedRosterId, canManageWishes, isAdminReadOnly, rosterSeasonsEnabled, seasonSupportMode]);
+    void reloadSeasons(guildId, selectedRosterId);
+  }, [reloadSeasons, guildId, selectedRosterId, canManageWishes, isAdminReadOnly, rosterSeasonsEnabled, seasonSupportMode]);
 
   useEffect(() => {
     if (!lockDialogOpen) return;
@@ -1075,12 +1145,16 @@ const RosterWishes = () => {
     [seasons],
   );
   const seasonSourceOptions = sortedSeasonOptions.filter((season) => season.id !== selectedSeasonId);
-  const isSelectedSeasonActive = seasonSupportMode === 'legacy' || selectedSeason?.state === 'active';
-  const canEditArchivedSeasonAsManager = canManageWishes && !isAdminReadOnly && selectedSeason?.state === 'archived';
-  const canMutateSelectedSeason = (isSelectedSeasonActive || canEditArchivedSeasonAsManager) && !isAdminReadOnly;
-  const canManageSeasonActions = canManageWishes && !isAdminReadOnly && seasonSupportMode === 'enabled' && seasons.length > 0;
-  const isPrivateMemberSeason = !!selectedSeason?.hide_member_wishes && !canManageWishes;
-  const canViewRosterInsights = !isPrivateMemberSeason;
+  const getSeasonPermissions = () => {
+    const isSelectedSeasonActive = seasonSupportMode === 'legacy' || selectedSeason?.state === 'active';
+    const canEditArchivedSeasonAsManager = canManageWishes && !isAdminReadOnly && selectedSeason?.state === 'archived';
+    const canMutateSelectedSeason = (isSelectedSeasonActive || canEditArchivedSeasonAsManager) && !isAdminReadOnly;
+    const canManageSeasonActions = canManageWishes && !isAdminReadOnly && seasonSupportMode === 'enabled' && seasons.length > 0;
+    const isPrivateMemberSeason = !!selectedSeason?.hide_member_wishes && !canManageWishes;
+    const canViewRosterInsights = !isPrivateMemberSeason;
+    return { isSelectedSeasonActive, canEditArchivedSeasonAsManager, canMutateSelectedSeason, canManageSeasonActions, isPrivateMemberSeason, canViewRosterInsights };
+  };
+  const { isSelectedSeasonActive, canEditArchivedSeasonAsManager, canMutateSelectedSeason, canManageSeasonActions, isPrivateMemberSeason, canViewRosterInsights } = getSeasonPermissions();
 
   useEffect(() => {
     if (!canViewRosterInsights && activeTab !== 'table') {
@@ -1396,11 +1470,14 @@ const RosterWishes = () => {
         parts.push(formatLabelValue(t.wishes.rosterDecision.summaryTitle, newStatus, language));
       }
     }
-    const classId = typeof payload.class_id === 'string' ? payload.class_id : null;
-    const specId = typeof payload.spec_id === 'string' ? payload.spec_id : null;
-    const classLabel = classId ? getLocalizedClassName(classId, language) : null;
-    const specLabel = specId ? getLocalizedSpecName(specId, language) : null;
-    if (classLabel) parts.push(specLabel ? `${classLabel} ${specLabel}` : classLabel);
+    const appendClassDetails = () => {
+      const classId = typeof payload.class_id === 'string' ? payload.class_id : null;
+      const specId = typeof payload.spec_id === 'string' ? payload.spec_id : null;
+      const classLabel = classId ? getLocalizedClassName(classId, language) : null;
+      const specLabel = specId ? getLocalizedSpecName(specId, language) : null;
+      if (classLabel) parts.push(specLabel ? `${classLabel} ${specLabel}` : classLabel);
+    };
+    appendClassDetails();
     if (typeof payload.season_status === 'string') parts.push(payload.season_status);
     if (typeof payload.source === 'string') parts.push(payload.source);
     if (typeof payload.manager_comment === 'string' && payload.manager_comment.trim()) {
@@ -1645,14 +1722,16 @@ const RosterWishes = () => {
     const member = members.find((m) => m.id === memberId);
     if (!member) return;
 
-    const confirmMessage = member.isExternal
-      ? interpolateMessage(s('roster_wishes.confirm_remove_external'), { username: member.username })
-      : interpolateMessage(s('roster_wishes.confirm_remove_member'), { username: member.username });
+    const confirmMessage = interpolateMessage(
+      s(member.isExternal ? 'roster_wishes.confirm_remove_external' : 'roster_wishes.confirm_remove_member'),
+      { username: member.username },
+    );
     if (!window.confirm(confirmMessage)) return;
 
+    const externalWishId = member.isExternal ? member.externalWishId : null;
     setDeletingMemberId(memberId);
     try {
-      const { error } = member.isExternal && member.externalWishId
+      const { error } = externalWishId
         ? await supabase.rpc('delete_external_member_wish', {
             p_external_wish_id: member.externalWishId,
           })
@@ -1669,7 +1748,7 @@ const RosterWishes = () => {
       });
     } catch (error: unknown) {
       logRosterSeasonError('remove_roster_member_wish_row_failed', error, {
-        rpc: member.isExternal && member.externalWishId ? 'delete_external_member_wish' : 'remove_roster_wish_row',
+        rpc: externalWishId ? 'delete_external_member_wish' : 'remove_roster_wish_row',
         memberId: member.isExternal ? null : memberId,
         rosterCacheId: member.isExternal ? member.rosterCacheId ?? null : null,
         externalWishId: member.isExternal ? member.externalWishId ?? null : null,
@@ -1681,7 +1760,12 @@ const RosterWishes = () => {
     }
   };
 
-
+  const getPreviousSelection = (member: MemberWish) => ({
+    selectionStatus: member.selectionStatus || 'undecided',
+    selectionDecidedBy: member.selectionDecidedBy || null,
+    selectionDecidedAt: member.selectionDecidedAt || null,
+    selectionUpdatedAt: member.selectionUpdatedAt || null,
+  });
   const handleSelectionStatusChange = async (memberId: string, status: MemberWish['selectionStatus']) => {
     if (!selectedRosterId || !user || !canManageWishes || !canMutateSelectedSeason) return;
     if (!status) return;
@@ -1689,10 +1773,7 @@ const RosterWishes = () => {
     const currentMember = members.find((m) => m.id === memberId);
     if (!currentMember) return;
 
-    const previousSelectionStatus = currentMember.selectionStatus || 'undecided';
-    const previousDecidedBy = currentMember.selectionDecidedBy || null;
-    const previousDecidedAt = currentMember.selectionDecidedAt || null;
-    const previousUpdatedAt = currentMember.selectionUpdatedAt || null;
+    const previous = getPreviousSelection(currentMember);
 
     setUpdatingSelectionMemberId(memberId);
 
@@ -1733,7 +1814,7 @@ const RosterWishes = () => {
         memberId: currentMember.isExternal ? null : memberId,
         rosterCacheId: currentMember.isExternal ? currentMember.rosterCacheId ?? null : null,
         isExternal: currentMember.isExternal,
-        previousSelectionStatus,
+        previousSelectionStatus: previous.selectionStatus,
         nextSelectionStatus: nextStatus,
       });
       setMembers((prev) =>
@@ -1741,10 +1822,7 @@ const RosterWishes = () => {
           m.id === memberId
             ? {
                 ...m,
-                selectionStatus: previousSelectionStatus,
-                selectionDecidedBy: previousDecidedBy,
-                selectionDecidedAt: previousDecidedAt,
-                selectionUpdatedAt: previousUpdatedAt,
+                ...previous,
               }
             : m
         )
@@ -1833,48 +1911,55 @@ const RosterWishes = () => {
     if (!currentMember) return;
     const canEditAsManager = canManageWishes && !isAdminReadOnly;
     const isEditingExternal = !!currentMember.isExternal;
-    const lockState = resolveWishLockState({
-      rosterLocked: currentRoster?.wishes_locked,
-      rosterLockAt: currentRoster?.wishes_lock_at,
-      memberLocked: currentMember?.wishes_locked,
-    });
-    if (!canEditAsManager && lockState.isLocked) {
-      toast({
-        title: t.wishes.lockedTitle,
-        description: lockState.reason === 'member' ? t.wishes.lockedMemberDesc : t.wishes.lockedRosterDesc,
-        variant: 'warning',
+    const validateChanges = () => {
+      const lockState = resolveWishLockState({
+        rosterLocked: currentRoster?.wishes_locked,
+        rosterLockAt: currentRoster?.wishes_lock_at,
+        memberLocked: currentMember?.wishes_locked,
       });
-      return;
-    }
-    
-    // Validation: each class must have at least one spec
-    const invalidWish = editWishes.find(w => w.classId && w.specIds.length === 0);
-    if (invalidWish) {
-      const cls = getClassById(invalidWish.classId);
-      toast({
-        title: t.wishes.specRequired,
-        description: interpolateMessage(t.wishes.specRequiredDesc, {
-          class: cls ? getLocalizedClassName(cls.id, language) : '',
-        }),
-        variant: "warning"
-      });
-      return;
-    }
-    
+      if (!canEditAsManager && lockState.isLocked) {
+        toast({
+          title: t.wishes.lockedTitle,
+          description: lockState.reason === 'member' ? t.wishes.lockedMemberDesc : t.wishes.lockedRosterDesc,
+          variant: 'warning',
+        });
+        return false;
+      }
+
+      // Validation: each class must have at least one spec
+      const invalidWish = editWishes.find(w => w.classId && w.specIds.length === 0);
+      if (invalidWish) {
+        const cls = getClassById(invalidWish.classId);
+        toast({
+          title: t.wishes.specRequired,
+          description: interpolateMessage(t.wishes.specRequiredDesc, {
+            class: cls ? getLocalizedClassName(cls.id, language) : '',
+          }),
+          variant: "warning"
+        });
+        return false;
+      }
+      return true;
+    };
+    if (!validateChanges()) return;
+
     setSaving(true);
 
     try {
-      const dbStatus = editStatus === 'withdrawn' ? 'withdrawn' : (editStatus === 'confirmed' ? 'confirmed' : 'potential');
-      const currentWishSnapshot = getMemberWishSnapshot(currentMember);
-      const nextWishSnapshot = normalizeWishSnapshot(editWishes);
-      const hasWishChanges = !wishSnapshotsEqual(currentWishSnapshot, nextWishSnapshot);
-      const currentCommitmentStatus = currentMember.status === 'potential' ? 'undecided' : currentMember.status;
-      const hasStatusChanges = currentCommitmentStatus !== editStatus;
-      const currentSelectionStatus = currentMember.selectionStatus || 'undecided';
-      const hasSelectionChanges = canEditAsManager && currentSelectionStatus !== editSelectionStatus;
-      const hasGuildMainChanges = !isEditingExternal && !!editGuildMain;
-
-      if (!hasWishChanges && !hasStatusChanges && !hasSelectionChanges && !hasGuildMainChanges) {
+      const getChanges = () => {
+        const currentWishSnapshot = getMemberWishSnapshot(currentMember);
+        const nextWishSnapshot = normalizeWishSnapshot(editWishes);
+        const hasWishChanges = !wishSnapshotsEqual(currentWishSnapshot, nextWishSnapshot);
+        const currentCommitmentStatus = currentMember.status === 'potential' ? 'undecided' : currentMember.status;
+        const hasStatusChanges = currentCommitmentStatus !== editStatus;
+        const currentSelectionStatus = currentMember.selectionStatus || 'undecided';
+        const hasSelectionChanges = canEditAsManager && currentSelectionStatus !== editSelectionStatus;
+        const hasGuildMainChanges = !isEditingExternal && !!editGuildMain;
+        const shouldReload = hasWishChanges || hasStatusChanges || hasGuildMainChanges;
+        return { shouldReload, shouldSaveWishes: hasWishChanges || hasStatusChanges, hasSelectionChanges, hasGuildMainChanges };
+      };
+      const { shouldReload, shouldSaveWishes, hasSelectionChanges, hasGuildMainChanges } = getChanges();
+      if (!shouldReload && !hasSelectionChanges) {
         setEditingUserId(null);
         setEditGuildMain(null);
         clearPersonalEditIntent();
@@ -1882,67 +1967,69 @@ const RosterWishes = () => {
         return;
       }
 
-      if (hasWishChanges || hasStatusChanges) {
+      const persistWishes = async () => {
+        const dbStatus = editStatus === 'withdrawn' ? 'withdrawn' : (editStatus === 'confirmed' ? 'confirmed' : 'potential');
         if (isEditingExternal) {
-        if (!canEditAsManager || !currentMember.rosterCacheId) {
-          throw new Error(s('roster_wishes.external_edit_unauthorized'));
-        }
+          if (!canEditAsManager || !currentMember.rosterCacheId) {
+            throw new Error(s('roster_wishes.external_edit_unauthorized'));
+          }
 
-        const primaryWish = editWishes.find((w) => !!w.classId);
-        if (!primaryWish) {
-          throw new Error(s('roster_wishes.external_first_wish_required'));
-        }
+          const primaryWish = editWishes.find((w) => !!w.classId);
+          if (!primaryWish) {
+            throw new Error(s('roster_wishes.external_first_wish_required'));
+          }
 
-        const payload = {
-          p_roster_id: selectedRosterId,
-          p_roster_cache_id: currentMember.rosterCacheId,
-          p_class_id: primaryWish.classId,
-          p_spec_ids: primaryWish.specIds,
-          p_comment: primaryWish.comment || null,
-          p_commitment_status: dbStatus,
-          ...(seasonSupportMode === 'enabled' && selectedSeasonId ? { p_season_id: selectedSeasonId } : {}),
-        };
-        const { error } = await supabase.rpc('upsert_external_member_wish', payload);
-        if (error) throw error;
+          const payload = {
+            p_roster_id: selectedRosterId,
+            p_roster_cache_id: currentMember.rosterCacheId,
+            p_class_id: primaryWish.classId,
+            p_spec_ids: primaryWish.specIds,
+            p_comment: primaryWish.comment || null,
+            p_commitment_status: dbStatus,
+            ...(seasonSupportMode === 'enabled' && selectedSeasonId ? { p_season_id: selectedSeasonId } : {}),
+          };
+          const { error } = await supabase.rpc('upsert_external_member_wish', payload);
+          if (error) throw error;
         } else {
-        const wishesPayload = editWishes
-          .filter((w) => !!w.classId)
-          .map((w) => ({
-            class_id: w.classId,
-            spec_ids: w.specIds,
-            comment: w.comment || null,
-          }));
+          const wishesPayload = editWishes
+            .filter((w) => !!w.classId)
+            .map((w) => ({
+              class_id: w.classId,
+              spec_ids: w.specIds,
+              comment: w.comment || null,
+            }));
 
-        const payload = {
-          p_guild_id: guildId,
-          p_roster_id: selectedRosterId,
-          p_member_id: editingUserId,
-          p_commitment_status: dbStatus,
-          p_wishes: wishesPayload,
-          p_manager_edit: canEditAsManager,
-          ...(seasonSupportMode === 'enabled' && selectedSeasonId ? { p_season_id: selectedSeasonId } : {}),
-        };
-        const { error } = await supabase.rpc('upsert_member_roster_wishes', payload);
-        if (error) throw error;
+          const payload = {
+            p_guild_id: guildId,
+            p_roster_id: selectedRosterId,
+            p_member_id: editingUserId,
+            p_commitment_status: dbStatus,
+            p_wishes: wishesPayload,
+            p_manager_edit: canEditAsManager,
+            ...(seasonSupportMode === 'enabled' && selectedSeasonId ? { p_season_id: selectedSeasonId } : {}),
+          };
+          const { error } = await supabase.rpc('upsert_member_roster_wishes', payload);
+          if (error) throw error;
 
-        capturePostHogProductEvent('wish_created', {
-          source: 'roster_wishes_manager',
-          feature_area: 'wishes',
-          guild_id: guildId,
-          roster_id: selectedRosterId,
-        });
-        if (currentMember.id === user.id) {
-          void trackProductEvent(supabase, 'activated_first_action', {
+          capturePostHogProductEvent('wish_created', {
             source: 'roster_wishes_manager',
-            featureArea: 'wishes',
-            guildId,
-            rosterId: selectedRosterId,
+            feature_area: 'wishes',
+            guild_id: guildId,
+            roster_id: selectedRosterId,
           });
+          if (currentMember.id === user.id) {
+            void trackProductEvent(supabase, 'activated_first_action', {
+              source: 'roster_wishes_manager',
+              featureArea: 'wishes',
+              guildId,
+              rosterId: selectedRosterId,
+            });
+          }
         }
-        }
-      }
+      };
+      if (shouldSaveWishes) await persistWishes();
 
-      if (hasSelectionChanges) {
+      const persistSelection = async () => {
         const now = new Date().toISOString();
         const { error } = await supabase.rpc('set_roster_member_selection', {
           p_roster_id: selectedRosterId,
@@ -1967,18 +2054,22 @@ const RosterWishes = () => {
               : m
           )
         );
-      }
+      };
+      if (hasSelectionChanges) await persistSelection();
 
-      if (hasGuildMainChanges && editGuildMain) {
-        const { error } = await supabase.rpc('set_guild_member_main_character', {
-          p_guild_id: guildId,
-          p_member_id: editingUserId,
-          p_character_name: editGuildMain.character_name,
-          p_realm_slug: editGuildMain.character_realm_slug,
-        });
-        if (error) throw error;
-        setGuildMainRefreshNonce((value) => value + 1);
-      }
+      const persistMainCharacter = async () => {
+        if (hasGuildMainChanges && editGuildMain) {
+          const { error } = await supabase.rpc('set_guild_member_main_character', {
+            p_guild_id: guildId,
+            p_member_id: editingUserId,
+            p_character_name: editGuildMain.character_name,
+            p_realm_slug: editGuildMain.character_realm_slug,
+          });
+          if (error) throw error;
+          setGuildMainRefreshNonce((value) => value + 1);
+        }
+      };
+      await persistMainCharacter();
 
       toast({
         title: currentMember.id === user.id
@@ -1988,7 +2079,7 @@ const RosterWishes = () => {
       setEditingUserId(null);
       setEditGuildMain(null);
       clearPersonalEditIntent();
-      if (hasWishChanges || hasStatusChanges || hasGuildMainChanges) {
+      if (shouldReload) {
         await fetchWishes();
       }
     } catch (error: unknown) {
@@ -2144,58 +2235,61 @@ const RosterWishes = () => {
       if (filters.hasComment !== hasAnyComment) return false;
     }
 
-    // Filter by role - based on wishesToConsider
-    if (filters.roleFilters.length > 0) {
-      const matchingWishes = wishesToConsider.filter(w => {
-        const roles = getRolesFromSpecs(w.spec_ids);
-        return filters.roleFilters.some(rf => roles.includes(rf as Role));
-      });
+    const matchesWishTypes = () => {
+      // Filter by role - based on wishesToConsider
+      if (filters.roleFilters.length > 0) {
+        const matchingWishes = wishesToConsider.filter(w => {
+          const roles = getRolesFromSpecs(w.spec_ids);
+          return filters.roleFilters.some(rf => roles.includes(rf as Role));
+        });
 
-      if (isAndMode) {
-        // AND: all selected roles must be present across wishes
-        const allRolesPresent = filters.roleFilters.every(rf =>
-          wishesToConsider.some(w => getRolesFromSpecs(w.spec_ids).includes(rf as Role))
-        );
-        if (!allRolesPresent) return false;
-      } else {
-        // OR: at least one role must match
-        if (matchingWishes.length === 0) return false;
+        if (isAndMode) {
+          // AND: all selected roles must be present across wishes
+          const allRolesPresent = filters.roleFilters.every(rf =>
+            wishesToConsider.some(w => getRolesFromSpecs(w.spec_ids).includes(rf as Role))
+          );
+          if (!allRolesPresent) return false;
+        } else {
+          // OR: at least one role must match
+          if (matchingWishes.length === 0) return false;
+        }
       }
-    }
 
-    // Filter by class - based on wishesToConsider
-    if (filters.classFilters.length > 0) {
-      if (isAndMode) {
-        // AND: all selected classes must be present
-        const allClassesPresent = filters.classFilters.every(cf =>
-          wishesToConsider.some(w => w.class_id === cf)
-        );
-        if (!allClassesPresent) return false;
-      } else {
-        // OR: at least one class must match
-        const hasClass = wishesToConsider.some(w => filters.classFilters.includes(w.class_id));
-        if (!hasClass) return false;
+      // Filter by class - based on wishesToConsider
+      if (filters.classFilters.length > 0) {
+        if (isAndMode) {
+          // AND: all selected classes must be present
+          const allClassesPresent = filters.classFilters.every(cf =>
+            wishesToConsider.some(w => w.class_id === cf)
+          );
+          if (!allClassesPresent) return false;
+        } else {
+          // OR: at least one class must match
+          const hasClass = wishesToConsider.some(w => filters.classFilters.includes(w.class_id));
+          if (!hasClass) return false;
+        }
       }
-    }
 
-    // Filter by validation status - based on wishesToConsider
-    if (filters.validationFilters.length > 0) {
-      if (isAndMode) {
-        // AND: all selected validation statuses must be present
-        const allStatusesPresent = filters.validationFilters.every(vs =>
-          wishesToConsider.some(w => (w.validation_status || 'pending') === vs)
-        );
-        if (!allStatusesPresent) return false;
-      } else {
-        // OR: at least one validation status must match
-        const hasStatus = wishesToConsider.some(w =>
-          filters.validationFilters.includes((w.validation_status || 'pending') as ValidationStatus)
-        );
-        if (!hasStatus) return false;
+      // Filter by validation status - based on wishesToConsider
+      if (filters.validationFilters.length > 0) {
+        if (isAndMode) {
+          // AND: all selected validation statuses must be present
+          const allStatusesPresent = filters.validationFilters.every(vs =>
+            wishesToConsider.some(w => (w.validation_status || 'pending') === vs)
+          );
+          if (!allStatusesPresent) return false;
+        } else {
+          // OR: at least one validation status must match
+          const hasStatus = wishesToConsider.some(w =>
+            filters.validationFilters.includes((w.validation_status || 'pending') as ValidationStatus)
+          );
+          if (!hasStatus) return false;
+        }
       }
-    }
 
-    return true;
+      return true;
+    };
+    return matchesWishTypes();
   });
 
   const selectedValidatedMembers = useMemo(
@@ -2220,13 +2314,6 @@ const RosterWishes = () => {
   // Calculate stats
   const currentRoster = rosters.find(r => r.id === selectedRosterId);
   const currentMember = members.find(m => m.id === user?.id);
-  const personalEditMissingMember = hasPersonalEditIntent
-    && !wishesLoading
-    && canMutateSelectedSeason
-    && !canManageWishes
-    && !isAdminReadOnly
-    && !currentMember;
-
   if (loading) {
     return (
       <div className="flex-1 flex items-center justify-center py-16">
@@ -2236,41 +2323,55 @@ const RosterWishes = () => {
     );
   }
 
-  const rosterLockState = resolveWishLockState({
-    rosterLocked: currentRoster?.wishes_locked,
-    rosterLockAt: currentRoster?.wishes_lock_at,
-    memberLocked: false,
-  });
-  const showPersonalWishEditor = (hasPersonalEditIntent || personalEditCancelPending)
-    && !!currentMember
-    && editingUserId === currentMember.id;
-  const isPersonalEditHandoffPending = hasPersonalEditIntent
-    && canMutateSelectedSeason
-    && !isAdminReadOnly
-    && (!currentRoster || currentRoster.hasAccess)
-    && (wishesLoading || !!currentMember)
-    && (!currentMember || editingUserId !== currentMember.id);
-  const privateMemberWishes = currentMember?.wishes.filter((wish) => !!wish.class_id).sort((a, b) => a.choice_index - b.choice_index) || [];
-  const editingMember = members.find(m => m.id === editingUserId);
-  const currentMemberLockState = resolveWishLockState({
-    rosterLocked: currentRoster?.wishes_locked,
-    rosterLockAt: currentRoster?.wishes_lock_at,
-    memberLocked: editingMember?.wishes_locked ?? currentMember?.wishes_locked,
-  });
-  const isEditingLocked = isWishEditingLocked({
-    lockState: currentMemberLockState,
-    canManageWishes,
-    isReadOnly: isAdminReadOnly,
-  });
-  const rosterScheduledLabel =
-    rosterLockState.isScheduled && rosterLockState.scheduledAt
-      ? formatDateTimeLocalized(rosterLockState.scheduledAt, language, { dateStyle: 'medium', timeStyle: 'short' })
-      : null;
-  const rosterLockLabel = rosterLockState.isLocked
-    ? formatLabelValue(t.wishes.lockedTitle, t.wishes.lockedRosterDesc, language)
-    : rosterScheduledLabel
-      ? interpolateMessage(t.wishes.lockScheduledDesc, { date: rosterScheduledLabel })
-      : null;
+  const getPersonalEditState = () => {
+    const personalEditMissingMember = hasPersonalEditIntent
+      && !wishesLoading
+      && canMutateSelectedSeason
+      && !canManageWishes
+      && !isAdminReadOnly
+      && !currentMember;
+    const showPersonalWishEditor = (hasPersonalEditIntent || personalEditCancelPending)
+      && !!currentMember
+      && editingUserId === currentMember.id;
+    const isPersonalEditHandoffPending = hasPersonalEditIntent
+      && canMutateSelectedSeason
+      && !isAdminReadOnly
+      && (!currentRoster || currentRoster.hasAccess)
+      && (wishesLoading || !!currentMember)
+      && (!currentMember || editingUserId !== currentMember.id);
+    return { personalEditMissingMember, showPersonalWishEditor, isPersonalEditHandoffPending };
+  };
+  const { personalEditMissingMember, showPersonalWishEditor, isPersonalEditHandoffPending } = getPersonalEditState();
+  const getWishLockDetails = () => {
+    const rosterLockState = resolveWishLockState({
+      rosterLocked: currentRoster?.wishes_locked,
+      rosterLockAt: currentRoster?.wishes_lock_at,
+      memberLocked: false,
+    });
+    const privateMemberWishes = currentMember?.wishes.filter((wish) => !!wish.class_id).sort((a, b) => a.choice_index - b.choice_index) || [];
+    const editingMember = members.find(m => m.id === editingUserId);
+    const currentMemberLockState = resolveWishLockState({
+      rosterLocked: currentRoster?.wishes_locked,
+      rosterLockAt: currentRoster?.wishes_lock_at,
+      memberLocked: editingMember?.wishes_locked ?? currentMember?.wishes_locked,
+    });
+    const isEditingLocked = isWishEditingLocked({
+      lockState: currentMemberLockState,
+      canManageWishes,
+      isReadOnly: isAdminReadOnly,
+    });
+    const rosterScheduledLabel =
+      rosterLockState.isScheduled && rosterLockState.scheduledAt
+        ? formatDateTimeLocalized(rosterLockState.scheduledAt, language, { dateStyle: 'medium', timeStyle: 'short' })
+        : null;
+    const rosterLockLabel = rosterLockState.isLocked
+      ? formatLabelValue(t.wishes.lockedTitle, t.wishes.lockedRosterDesc, language)
+      : rosterScheduledLabel
+        ? interpolateMessage(t.wishes.lockScheduledDesc, { date: rosterScheduledLabel })
+        : null;
+    return { privateMemberWishes, rosterLockState, isEditingLocked, rosterLockLabel };
+  };
+  const { privateMemberWishes, rosterLockState, isEditingLocked, rosterLockLabel } = getWishLockDetails();
   const beginPersonalWishEdit = () => {
     const next = new URLSearchParams(searchParams);
     if (selectedRosterId) next.set('rosterId', selectedRosterId);
@@ -2330,62 +2431,67 @@ const RosterWishes = () => {
       </DropdownMenuContent>
     </DropdownMenu>
   );
-  const canExportWishes = canManageWishes && !isAdminReadOnly;
-  const rosterToolbarActions = [
-    ...(canExportWishes
-      ? [{
-          key: 'export',
-          label: t.dashboard.exportCSV,
-          icon: Download,
-          disabled: wishesLoading || filteredMembers.length === 0,
-          onClick: () => {
-            exportWishesToCSV(filteredMembers, {
-              language,
-              t,
-              rosterName: currentRoster?.name || 'roster',
-              guildName: guild?.name || 'guild',
-            });
-            toast({ title: t.dashboard.exportSuccess });
-          },
-        }]
-      : []),
-    ...(canManageWishes && !isAdminReadOnly && selectedRosterId && canMutateSelectedSeason
-      ? [{
-          key: 'add-external',
-          label: t.dashboard.externalMember.addButton,
-          icon: UserPlus,
-          disabled: false,
-          onClick: () => setExternalDialogOpen(true),
-        }]
-      : []),
-    ...(canManageWishes && !isAdminReadOnly && selectedRosterId && canMutateSelectedSeason
-      ? [{
-          key: 'lock',
-          label: t.rosters.wishesLockTitle,
-          icon: Lock,
-          disabled: false,
-          onClick: () => setLockDialogOpen(true),
-        }]
-      : []),
-    ...(canManageWishes && !isAdminReadOnly && selectedRosterId && selectedSeasonId && selectedSeason?.state !== 'archived'
-      ? [{
-          key: 'sync-delta',
-          label: t.wishes.memberDetail.historyEvent.syncDeltaApplied,
-          icon: RefreshCw,
-          disabled: syncingSeason,
-          onClick: applySyncDelta,
-        }]
-      : []),
-    ...(isGM && selectedRosterId
-      ? [{
-          key: 'roster-settings',
-          label: t.dashboard.roster,
-          icon: Settings,
-          disabled: false,
-          onClick: () => setRosterSettingsOpen(true),
-        }]
-      : []),
-  ];
+  const getRosterToolbarActions = () => {
+    const canExportWishes = canManageWishes && !isAdminReadOnly;
+    const canModifyRoster = canManageWishes && !isAdminReadOnly && selectedRosterId;
+    const canEditRoster = canModifyRoster && canMutateSelectedSeason;
+    return [
+      ...(canExportWishes
+        ? [{
+            key: 'export',
+            label: t.dashboard.exportCSV,
+            icon: Download,
+            disabled: wishesLoading || filteredMembers.length === 0,
+            onClick: () => {
+              exportWishesToCSV(filteredMembers, {
+                language,
+                t,
+                rosterName: currentRoster?.name || 'roster',
+                guildName: guild?.name || 'guild',
+              });
+              toast({ title: t.dashboard.exportSuccess });
+            },
+          }]
+        : []),
+      ...(canEditRoster
+        ? [{
+            key: 'add-external',
+            label: t.dashboard.externalMember.addButton,
+            icon: UserPlus,
+            disabled: false,
+            onClick: () => setExternalDialogOpen(true),
+          }]
+        : []),
+      ...(canEditRoster
+        ? [{
+            key: 'lock',
+            label: t.rosters.wishesLockTitle,
+            icon: Lock,
+            disabled: false,
+            onClick: () => setLockDialogOpen(true),
+          }]
+        : []),
+      ...(canModifyRoster && selectedSeasonId && selectedSeason?.state !== 'archived'
+        ? [{
+            key: 'sync-delta',
+            label: t.wishes.memberDetail.historyEvent.syncDeltaApplied,
+            icon: RefreshCw,
+            disabled: syncingSeason,
+            onClick: applySyncDelta,
+          }]
+        : []),
+      ...(isGM && selectedRosterId
+        ? [{
+            key: 'roster-settings',
+            label: t.dashboard.roster,
+            icon: Settings,
+            disabled: false,
+            onClick: () => setRosterSettingsOpen(true),
+          }]
+        : []),
+    ];
+  };
+  const rosterToolbarActions = getRosterToolbarActions();
   const hasToolbarActions = canManageSeasonActions || rosterToolbarActions.length > 0;
   const renderToolbarActionsMenu = () => {
     if (!hasToolbarActions) return null;
@@ -2431,7 +2537,7 @@ const RosterWishes = () => {
 
   if (!guild) return null;
 
-  const workspaceToolbar = (
+  const renderWorkspaceToolbar = () => (
     <PageContainer className="py-2" width="workspace">
           <ContextualToolbar
             className={cn('border-0 bg-transparent p-0 shadow-none backdrop-blur-0', isMobile && 'gap-2 overflow-hidden')}
@@ -2531,117 +2637,280 @@ const RosterWishes = () => {
     </PageContainer>
   );
 
-  return (
-    <GuildWorkspaceShell
-      guild={guild}
-      guildId={guildId}
-      basePath={basePath}
-      isGM={isGM}
-      hasSettingsPermission={hasSettingsPermission}
-      activeTab="roster"
-      toolbar={workspaceToolbar}
-      context={{
-        roster: currentRoster?.name,
-        season: selectedSeason?.name,
-        status: rosterLockState.isLocked ? t.wishes.lockedTitle : undefined,
-      }}
-    >
-      {/* Admin read-only banner */}
-      {isAdminReadOnly && (
-        <PageContainer className="py-2.5" width="workspace">
-          <div className={cn("flex items-center justify-center gap-2 p-2 rounded-lg border", toneCalloutClass('warning'))}>
-            <Eye className={cn("h-4 w-4", toneTextClass('warning'))} />
-            <span className={cn("text-sm font-medium", toneTextClass('warning'))}>
-              {s('roster_wishes.admin_read_only')}
-            </span>
+  const renderPrivateWishes = () => (
+    <div className="space-y-4">
+      <div className={cn('rounded-lg border px-4 py-3', toneCalloutClass('info'))}>
+        <div className="flex items-start gap-3">
+          <Lock className={cn('mt-0.5 h-4 w-4 shrink-0', toneTextClass('info'))} />
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-foreground">{t.wishes.privateRosterTitle}</h2>
+            <p className="text-sm text-muted-foreground">{t.wishes.privateRosterMessage}</p>
           </div>
-        </PageContainer>
-      )}
+        </div>
+      </div>
 
-      <PageContainer as="main" className="relative z-10 py-3 md:py-4" width="workspace">
-        {/* Access warning */}
-        {currentRoster && !currentRoster.hasAccess && (
-          <div className="mb-4 p-3 rounded-lg bg-destructive/10 border border-destructive/30 text-sm text-destructive">
-            {t.rosters.noAccessMessage}
+      {wishesLoading ? (
+        <div className="flex items-center justify-center rounded-lg border border-border/50 bg-card/40 py-12">
+          <Loader2 className="h-6 w-6 animate-spin text-primary" />
+        </div>
+      ) : currentMember && editingUserId === currentMember.id ? (
+        <div className="space-y-4">
+          <div className="flex flex-col gap-1">
+            <h3 className="text-lg font-semibold text-foreground">{t.wishes.title}</h3>
+            <p className="text-sm text-muted-foreground">{currentMember.username}</p>
           </div>
-        )}
-
-        {seasonSupportMode === 'legacy' ? (
-          <div className={cn('mb-3 rounded-lg border px-3 py-2 text-sm', toneCalloutClass('info'))}>
-            <span className={toneTextClass('info')}>{t.seasons.legacyModeHint}</span>
-          </div>
-        ) : (
-          selectedSeason && <SeasonStateCallout season={selectedSeason} />
-        )}
-
-        {isPersonalEditHandoffPending ? (
-          <div className="flex items-center justify-center py-16">
-            <Loader2 className="h-6 w-6 animate-spin text-primary" />
-          </div>
-        ) : personalEditMissingMember ? (
-          <div className={cn('rounded-lg border px-4 py-5', toneCalloutClass('warning'))}>
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div className="space-y-1">
-                <h2 className="text-sm font-semibold text-foreground">{t.rosters.accessUpdatingTitle}</h2>
-                <p className="text-sm text-muted-foreground">{t.rosters.accessUpdatingMessage}</p>
-              </div>
-              <CosmicButton
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setWishesLoading(true);
-                  void fetchWishes().catch((error: unknown) => {
-                    logRosterSeasonError('personal_edit_retry_failed', error);
-                    setWishesLoading(false);
-                    reportRosterWishClientError(t.errors.generic, getErrorMessage(error), {
-                      event: 'personal_edit_retry_failed',
-                    });
-                    toast({ title: t.errors.generic, description: getErrorMessage(error), variant: 'destructive' });
-                  });
-                }}
-                icon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />}
-                className="w-full sm:w-auto"
-              >
-                {t.common.refresh}
-              </CosmicButton>
-            </div>
-          </div>
-        ) : showPersonalWishEditor && currentMember ? (
-          <div className="space-y-4">
-            {isPrivateMemberSeason && (
-              <div className={cn('rounded-lg border px-4 py-3', toneCalloutClass('info'))}>
-                <div className="flex items-start gap-3">
-                  <Lock className={cn('mt-0.5 h-4 w-4 shrink-0', toneTextClass('info'))} />
-                  <div className="space-y-1">
-                    <h2 className="text-sm font-semibold text-foreground">{t.wishes.privateRosterTitle}</h2>
-                    <p className="text-sm text-muted-foreground">{t.wishes.privateRosterMessage}</p>
-                  </div>
-                </div>
-              </div>
-            )}
+          <WishFormEditor
+            wishes={editWishes}
+            status={editStatus}
+            saving={saving}
+            disabled={isEditingLocked || !canMutateSelectedSeason}
+            maxWishes={MAX_WISHES}
+            onWishChange={updateEditWish}
+            onStatusChange={setEditStatus}
+            onAddWish={addWish}
+            onRemoveWish={removeWish}
+            onClearWish={clearWish}
+            onMoveWish={moveEditWish}
+            onReorderWishes={reorderEditWishes}
+            onSave={saveEditing}
+            onCancel={cancelEditing}
+          />
+        </div>
+      ) : currentMember ? (
+        <div className="space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex flex-col gap-1">
               <h3 className="text-lg font-semibold text-foreground">{t.wishes.title}</h3>
               <p className="text-sm text-muted-foreground">{currentMember.username}</p>
             </div>
-            <WishFormEditor
-              wishes={editWishes}
-              status={editStatus}
-              saving={saving}
-              disabled={isEditingLocked || !canMutateSelectedSeason}
-              maxWishes={MAX_WISHES}
-              onWishChange={updateEditWish}
-              onStatusChange={setEditStatus}
-              onAddWish={addWish}
-              onRemoveWish={removeWish}
-              onClearWish={clearWish}
-              onMoveWish={moveEditWish}
-              onReorderWishes={reorderEditWishes}
-              onSave={saveEditing}
-              onCancel={cancelEditing}
-            />
+            {canMutateSelectedSeason && !isEditingLocked && editingUserId !== currentMember.id && (
+              <CosmicButton
+                size="sm"
+                onClick={() => startEditing(currentMember)}
+                icon={<Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />}
+                className="w-full sm:w-auto"
+              >
+                {t.wishes.editMyWishes}
+              </CosmicButton>
+            )}
           </div>
-        ) : isPrivateMemberSeason ? (
-          <div className="space-y-4">
+
+          <GlowCard surface="section" className="p-3" hoverable={false}>
+            <CommitmentToggle
+              status={currentMember.status === 'confirmed' ? 'confirmed' : currentMember.status === 'withdrawn' ? 'withdrawn' : 'undecided'}
+              onChange={() => undefined}
+              disabled
+            />
+          </GlowCard>
+
+          {privateMemberWishes.length === 0 ? (
+            <GlowCard surface="section" className="p-3" hoverable={false}>
+              <div className="rounded-md border border-dashed border-border/60 bg-background/30 px-4 py-8 text-center text-sm text-muted-foreground">
+              {t.wishes.privateRosterEmpty}
+              </div>
+            </GlowCard>
+          ) : (
+            <div className="space-y-2">
+              {privateMemberWishes.map((wish) => {
+                const classData = getClassById(wish.class_id);
+                const classLabel = classData ? getLocalizedClassName(classData.id, language) : wish.class_id;
+                const specs = wish.spec_ids
+                  .map((specId) => getSpecById(specId))
+                  .filter(Boolean)
+                  .map((spec) => getLocalizedSpecName(spec!.id, language));
+
+                return (
+                  <GlowCard key={wish.choice_index} surface="section" className="p-3" hoverable={false}>
+                    <div className="flex items-center gap-2">
+                      <div className="hidden w-5 shrink-0 lg:block" />
+                      <div className="hidden h-7 w-7 shrink-0 lg:block" />
+                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-gradient-to-br from-primary/20 to-secondary/20">
+                        <span className="text-sm font-bold text-primary">{wish.choice_index}</span>
+                      </div>
+
+                      <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-[minmax(12rem,18rem)_minmax(14rem,1fr)_minmax(16rem,1.35fr)]">
+                        <div className="min-w-0 rounded-md border border-dashed border-border/60 bg-background/30 px-3 py-2">
+                          <div className="truncate text-sm font-medium text-foreground">{classLabel}</div>
+                        </div>
+                        <div className="min-w-0 rounded-md border border-dashed border-border/60 bg-background/30 px-3 py-2">
+                          <div className={cn('truncate text-sm', specs.length > 0 ? 'text-muted-foreground' : 'text-muted-foreground/60')}>
+                            {specs.length > 0 ? specs.join(', ') : '-'}
+                          </div>
+                        </div>
+                        <div className="min-w-0 rounded-md border border-border/60 bg-background/30 px-3 py-2">
+                          <div className={cn('truncate text-sm', wish.comment ? 'text-muted-foreground' : 'text-muted-foreground/60')}>
+                            {wish.comment || '-'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <WishValidationBadge
+                        status={wish.validation_status || 'pending'}
+                        validatedBy={wish.validated_by_username}
+                        validatedAt={wish.validated_at}
+                        compact
+                      />
+                    </div>
+                  </GlowCard>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="rounded-lg border border-border/50 bg-card/40 px-4 py-8 text-center text-sm text-muted-foreground">
+          {t.wishes.privateRosterEmpty}
+        </div>
+      )}
+    </div>
+  );
+
+  const renderRosterTabs = () => (
+    <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as 'table' | 'selected' | 'analytics')} className="w-full">
+      <TabsList className="mb-3 grid h-auto w-full max-w-full grid-cols-3 overflow-hidden p-1 lg:inline-flex lg:w-auto lg:justify-start">
+        <TabsTrigger value="table" className="min-w-0 gap-1.5 px-2 text-xs sm:gap-2 sm:px-3 sm:text-sm">
+          <TableIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+          <span className="truncate">{t.dashboard.table}</span>
+        </TabsTrigger>
+        <TabsTrigger value="selected" className="min-w-0 gap-1.5 px-2 text-xs sm:gap-2 sm:px-3 sm:text-sm">
+          <Sparkles className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+          <span className="truncate">{t.dashboard.selectedValidatedView}</span>
+        </TabsTrigger>
+        <TabsTrigger value="analytics" className="min-w-0 gap-1.5 px-2 text-xs sm:gap-2 sm:px-3 sm:text-sm">
+          <BarChart3 className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+          <span className="truncate">{t.dashboard.analytics}</span>
+        </TabsTrigger>
+      </TabsList>
+
+      <TabsContent value="table" className="space-y-2 p-1 md:p-2">
+        <RosterFilters
+          filters={filters}
+          onFiltersChange={setFilters}
+          rosterMembers={rosterMemberFilterOptions}
+          sortSummary={rosterSortSummary}
+          actions={rosterColumnSelector}
+        />
+
+        <RosterTable
+          members={filteredMembers}
+          loading={wishesLoading}
+          guildId={guildId}
+          currentUserId={user?.id}
+          selectedRosterId={selectedRosterId}
+          selectedSeasonId={selectedSeasonId}
+          editingUserId={editingUserId}
+          editWishes={editWishes}
+          editStatus={editStatus}
+          editSelectionStatus={editSelectionStatus}
+          editGuildMainKey={editGuildMain ? `${editGuildMain.character_name}-${editGuildMain.character_realm_slug}` : null}
+          saving={saving}
+          maxWishes={MAX_WISHES}
+          canManageWishes={canManageWishes && canMutateSelectedSeason}
+          canManageMembers={canManageMembers}
+          onGuildMainChanged={() => setGuildMainRefreshNonce((value) => value + 1)}
+          isRosterLocked={rosterLockState.isLocked}
+          isEditingLocked={isEditingLocked || !canMutateSelectedSeason}
+          onStartEditing={startEditing}
+          onUpdateEditWish={updateEditWish}
+          onEditStatusChange={setEditStatus}
+          onEditSelectionStatusChange={setEditSelectionStatus}
+          onEditGuildMainChange={(candidate) => setEditGuildMain({
+            character_name: candidate.character_name,
+            character_realm_slug: candidate.character_realm_slug,
+          })}
+          onSaveEditing={saveEditing}
+          onCancelEditing={cancelEditing}
+          onAddWish={addWish}
+          onRemoveWish={removeWish}
+          onClearWish={clearWish}
+          onValidateWish={validateWish}
+          onToggleMemberLock={canManageWishes && canMutateSelectedSeason ? handleToggleMemberLock : undefined}
+          lockingMemberId={lockingMemberId}
+          onRemoveMember={canManageWishes && canMutateSelectedSeason ? handleRemoveMember : undefined}
+          deletingMemberId={deletingMemberId}
+          onSelectionStatusChange={canManageWishes && canMutateSelectedSeason ? handleSelectionStatusChange : undefined}
+          updatingSelectionMemberId={updatingSelectionMemberId}
+          onViewHistory={canManageWishes && !isAdminReadOnly ? openHistoryDrawer : undefined}
+          onSortSummaryChange={setRosterSortSummary}
+          visibleColumns={visibleRosterColumns}
+        />
+      </TabsContent>
+
+      <TabsContent value="selected">
+        <RosterSelectedTable
+          members={selectedValidatedMembers}
+          currentUserId={user?.id}
+          selectedRosterId={selectedRosterId}
+          selectedSeasonId={selectedSeasonId}
+          onViewFullTable={() => setActiveTab('table')}
+        />
+      </TabsContent>
+
+      <TabsContent value="analytics">
+        <RosterAnalytics
+          members={filteredMembers}
+          rosterMembers={rosterMemberFilterOptions}
+          rosterMemberFilters={filters.rosterMemberFilters}
+          onRosterMemberFiltersChange={(rosterMemberFilters) =>
+            setFilters((currentFilters) => ({ ...currentFilters, rosterMemberFilters }))
+          }
+        />
+      </TabsContent>
+    </Tabs>
+  );
+
+  const renderRosterContent = () => (
+    <>
+      {/* Access warning */}
+      {currentRoster && !currentRoster.hasAccess && (
+        <div className="mb-4 p-3 rounded-lg bg-destructive/10 border border-destructive/30 text-sm text-destructive">
+          {t.rosters.noAccessMessage}
+        </div>
+      )}
+
+      {seasonSupportMode === 'legacy' ? (
+        <div className={cn('mb-3 rounded-lg border px-3 py-2 text-sm', toneCalloutClass('info'))}>
+          <span className={toneTextClass('info')}>{t.seasons.legacyModeHint}</span>
+        </div>
+      ) : (
+        selectedSeason && <SeasonStateCallout season={selectedSeason} />
+      )}
+
+      {isPersonalEditHandoffPending ? (
+        <div className="flex items-center justify-center py-16">
+          <Loader2 className="h-6 w-6 animate-spin text-primary" />
+        </div>
+      ) : personalEditMissingMember ? (
+        <div className={cn('rounded-lg border px-4 py-5', toneCalloutClass('warning'))}>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-foreground">{t.rosters.accessUpdatingTitle}</h2>
+              <p className="text-sm text-muted-foreground">{t.rosters.accessUpdatingMessage}</p>
+            </div>
+            <CosmicButton
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setWishesLoading(true);
+                void fetchWishes().catch((error: unknown) => {
+                  logRosterSeasonError('personal_edit_retry_failed', error);
+                  setWishesLoading(false);
+                  reportRosterWishClientError(t.errors.generic, getErrorMessage(error), {
+                    event: 'personal_edit_retry_failed',
+                  });
+                  toast({ title: t.errors.generic, description: getErrorMessage(error), variant: 'destructive' });
+                });
+              }}
+              icon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />}
+              className="w-full sm:w-auto"
+            >
+              {t.common.refresh}
+            </CosmicButton>
+          </div>
+        </div>
+      ) : showPersonalWishEditor && currentMember ? (
+        <div className="space-y-4">
+          {isPrivateMemberSeason && (
             <div className={cn('rounded-lg border px-4 py-3', toneCalloutClass('info'))}>
               <div className="flex items-start gap-3">
                 <Lock className={cn('mt-0.5 h-4 w-4 shrink-0', toneTextClass('info'))} />
@@ -2651,216 +2920,38 @@ const RosterWishes = () => {
                 </div>
               </div>
             </div>
-
-            {wishesLoading ? (
-              <div className="flex items-center justify-center rounded-lg border border-border/50 bg-card/40 py-12">
-                <Loader2 className="h-6 w-6 animate-spin text-primary" />
-              </div>
-            ) : currentMember && editingUserId === currentMember.id ? (
-              <div className="space-y-4">
-                <div className="flex flex-col gap-1">
-                  <h3 className="text-lg font-semibold text-foreground">{t.wishes.title}</h3>
-                  <p className="text-sm text-muted-foreground">{currentMember.username}</p>
-                </div>
-                <WishFormEditor
-                  wishes={editWishes}
-                  status={editStatus}
-                  saving={saving}
-                  disabled={isEditingLocked || !canMutateSelectedSeason}
-                  maxWishes={MAX_WISHES}
-                  onWishChange={updateEditWish}
-                  onStatusChange={setEditStatus}
-                  onAddWish={addWish}
-                  onRemoveWish={removeWish}
-                  onClearWish={clearWish}
-                  onMoveWish={moveEditWish}
-                  onReorderWishes={reorderEditWishes}
-                  onSave={saveEditing}
-                  onCancel={cancelEditing}
-                />
-              </div>
-            ) : currentMember ? (
-              <div className="space-y-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="flex flex-col gap-1">
-                    <h3 className="text-lg font-semibold text-foreground">{t.wishes.title}</h3>
-                    <p className="text-sm text-muted-foreground">{currentMember.username}</p>
-                  </div>
-                  {canMutateSelectedSeason && !isEditingLocked && editingUserId !== currentMember.id && (
-                    <CosmicButton
-                      size="sm"
-                      onClick={() => startEditing(currentMember)}
-                      icon={<Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />}
-                      className="w-full sm:w-auto"
-                    >
-                      {t.wishes.editMyWishes}
-                    </CosmicButton>
-                  )}
-                </div>
-
-                <GlowCard surface="section" className="p-3" hoverable={false}>
-                  <CommitmentToggle
-                    status={currentMember.status === 'confirmed' ? 'confirmed' : currentMember.status === 'withdrawn' ? 'withdrawn' : 'undecided'}
-                    onChange={() => undefined}
-                    disabled
-                  />
-                </GlowCard>
-
-                {privateMemberWishes.length === 0 ? (
-                  <GlowCard surface="section" className="p-3" hoverable={false}>
-                    <div className="rounded-md border border-dashed border-border/60 bg-background/30 px-4 py-8 text-center text-sm text-muted-foreground">
-                    {t.wishes.privateRosterEmpty}
-                    </div>
-                  </GlowCard>
-                ) : (
-                  <div className="space-y-2">
-                    {privateMemberWishes.map((wish) => {
-                      const classData = getClassById(wish.class_id);
-                      const classLabel = classData ? getLocalizedClassName(classData.id, language) : wish.class_id;
-                      const specs = wish.spec_ids
-                        .map((specId) => getSpecById(specId))
-                        .filter(Boolean)
-                        .map((spec) => getLocalizedSpecName(spec!.id, language));
-
-                      return (
-                        <GlowCard key={wish.choice_index} surface="section" className="p-3" hoverable={false}>
-                          <div className="flex items-center gap-2">
-                            <div className="hidden w-5 shrink-0 lg:block" />
-                            <div className="hidden h-7 w-7 shrink-0 lg:block" />
-                            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-gradient-to-br from-primary/20 to-secondary/20">
-                              <span className="text-sm font-bold text-primary">{wish.choice_index}</span>
-                            </div>
-
-                            <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-[minmax(12rem,18rem)_minmax(14rem,1fr)_minmax(16rem,1.35fr)]">
-                              <div className="min-w-0 rounded-md border border-dashed border-border/60 bg-background/30 px-3 py-2">
-                                <div className="truncate text-sm font-medium text-foreground">{classLabel}</div>
-                              </div>
-                              <div className="min-w-0 rounded-md border border-dashed border-border/60 bg-background/30 px-3 py-2">
-                                <div className={cn('truncate text-sm', specs.length > 0 ? 'text-muted-foreground' : 'text-muted-foreground/60')}>
-                                  {specs.length > 0 ? specs.join(', ') : '-'}
-                                </div>
-                              </div>
-                              <div className="min-w-0 rounded-md border border-border/60 bg-background/30 px-3 py-2">
-                                <div className={cn('truncate text-sm', wish.comment ? 'text-muted-foreground' : 'text-muted-foreground/60')}>
-                                  {wish.comment || '-'}
-                                </div>
-                              </div>
-                            </div>
-
-                            <WishValidationBadge
-                              status={wish.validation_status || 'pending'}
-                              validatedBy={wish.validated_by_username}
-                              validatedAt={wish.validated_at}
-                              compact
-                            />
-                          </div>
-                        </GlowCard>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="rounded-lg border border-border/50 bg-card/40 px-4 py-8 text-center text-sm text-muted-foreground">
-                {t.wishes.privateRosterEmpty}
-              </div>
-            )}
+          )}
+          <div className="flex flex-col gap-1">
+            <h3 className="text-lg font-semibold text-foreground">{t.wishes.title}</h3>
+            <p className="text-sm text-muted-foreground">{currentMember.username}</p>
           </div>
-        ) : (
-          <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as 'table' | 'selected' | 'analytics')} className="w-full">
-            <TabsList className="mb-3 grid h-auto w-full max-w-full grid-cols-3 overflow-hidden p-1 lg:inline-flex lg:w-auto lg:justify-start">
-              <TabsTrigger value="table" className="min-w-0 gap-1.5 px-2 text-xs sm:gap-2 sm:px-3 sm:text-sm">
-                <TableIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                <span className="truncate">{t.dashboard.table}</span>
-              </TabsTrigger>
-              <TabsTrigger value="selected" className="min-w-0 gap-1.5 px-2 text-xs sm:gap-2 sm:px-3 sm:text-sm">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                <span className="truncate">{t.dashboard.selectedValidatedView}</span>
-              </TabsTrigger>
-              <TabsTrigger value="analytics" className="min-w-0 gap-1.5 px-2 text-xs sm:gap-2 sm:px-3 sm:text-sm">
-                <BarChart3 className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                <span className="truncate">{t.dashboard.analytics}</span>
-              </TabsTrigger>
-            </TabsList>
+          <WishFormEditor
+            wishes={editWishes}
+            status={editStatus}
+            saving={saving}
+            disabled={isEditingLocked || !canMutateSelectedSeason}
+            maxWishes={MAX_WISHES}
+            onWishChange={updateEditWish}
+            onStatusChange={setEditStatus}
+            onAddWish={addWish}
+            onRemoveWish={removeWish}
+            onClearWish={clearWish}
+            onMoveWish={moveEditWish}
+            onReorderWishes={reorderEditWishes}
+            onSave={saveEditing}
+            onCancel={cancelEditing}
+          />
+        </div>
+      ) : isPrivateMemberSeason ? (
+        renderPrivateWishes()
+      ) : (
+        renderRosterTabs()
+      )}
+    </>
+  );
 
-            <TabsContent value="table" className="space-y-2 p-1 md:p-2">
-              <RosterFilters
-                filters={filters}
-                onFiltersChange={setFilters}
-                rosterMembers={rosterMemberFilterOptions}
-                sortSummary={rosterSortSummary}
-                actions={rosterColumnSelector}
-              />
-
-              <RosterTable
-                members={filteredMembers}
-                loading={wishesLoading}
-                guildId={guildId}
-                currentUserId={user?.id}
-                selectedRosterId={selectedRosterId}
-                selectedSeasonId={selectedSeasonId}
-                editingUserId={editingUserId}
-                editWishes={editWishes}
-                editStatus={editStatus}
-                editSelectionStatus={editSelectionStatus}
-                editGuildMainKey={editGuildMain ? `${editGuildMain.character_name}-${editGuildMain.character_realm_slug}` : null}
-                saving={saving}
-                maxWishes={MAX_WISHES}
-                canManageWishes={canManageWishes && canMutateSelectedSeason}
-                canManageMembers={canManageMembers}
-                onGuildMainChanged={() => setGuildMainRefreshNonce((value) => value + 1)}
-                isRosterLocked={rosterLockState.isLocked}
-                isEditingLocked={isEditingLocked || !canMutateSelectedSeason}
-                onStartEditing={startEditing}
-                onUpdateEditWish={updateEditWish}
-                onEditStatusChange={setEditStatus}
-                onEditSelectionStatusChange={setEditSelectionStatus}
-                onEditGuildMainChange={(candidate) => setEditGuildMain({
-                  character_name: candidate.character_name,
-                  character_realm_slug: candidate.character_realm_slug,
-                })}
-                onSaveEditing={saveEditing}
-                onCancelEditing={cancelEditing}
-                onAddWish={addWish}
-                onRemoveWish={removeWish}
-                onClearWish={clearWish}
-                onValidateWish={validateWish}
-                onToggleMemberLock={canManageWishes && canMutateSelectedSeason ? handleToggleMemberLock : undefined}
-                lockingMemberId={lockingMemberId}
-                onRemoveMember={canManageWishes && canMutateSelectedSeason ? handleRemoveMember : undefined}
-                deletingMemberId={deletingMemberId}
-                onSelectionStatusChange={canManageWishes && canMutateSelectedSeason ? handleSelectionStatusChange : undefined}
-                updatingSelectionMemberId={updatingSelectionMemberId}
-                onViewHistory={canManageWishes && !isAdminReadOnly ? openHistoryDrawer : undefined}
-                onSortSummaryChange={setRosterSortSummary}
-                visibleColumns={visibleRosterColumns}
-              />
-            </TabsContent>
-
-            <TabsContent value="selected">
-              <RosterSelectedTable
-                members={selectedValidatedMembers}
-                currentUserId={user?.id}
-                selectedRosterId={selectedRosterId}
-                selectedSeasonId={selectedSeasonId}
-                onViewFullTable={() => setActiveTab('table')}
-              />
-            </TabsContent>
-
-            <TabsContent value="analytics">
-              <RosterAnalytics
-                members={filteredMembers}
-                rosterMembers={rosterMemberFilterOptions}
-                rosterMemberFilters={filters.rosterMemberFilters}
-                onRosterMemberFiltersChange={(rosterMemberFilters) =>
-                  setFilters((currentFilters) => ({ ...currentFilters, rosterMemberFilters }))
-                }
-              />
-            </TabsContent>
-          </Tabs>
-        )}
-      </PageContainer>
-
+  const renderSeasonDialogs = () => (
+    <>
       {canManageSeasonActions && (
         <Sheet
           open={seasonSettingsOpen}
@@ -3072,7 +3163,11 @@ const RosterWishes = () => {
           </DialogContent>
         </Dialog>
       )}
+    </>
+  );
 
+  const renderMemberDialogs = () => (
+    <>
       {selectedRosterId && (
         <Dialog
           open={externalDialogOpen}
@@ -3278,6 +3373,41 @@ const RosterWishes = () => {
           onSaved={fetchData}
         />
       )}
+    </>
+  );
+  return (
+    <GuildWorkspaceShell
+      guild={guild}
+      guildId={guildId}
+      basePath={basePath}
+      isGM={isGM}
+      hasSettingsPermission={hasSettingsPermission}
+      activeTab="roster"
+      toolbar={renderWorkspaceToolbar()}
+      context={{
+        roster: currentRoster?.name,
+        season: selectedSeason?.name,
+        status: rosterLockState.isLocked ? t.wishes.lockedTitle : undefined,
+      }}
+    >
+      {/* Admin read-only banner */}
+      {isAdminReadOnly && (
+        <PageContainer className="py-2.5" width="workspace">
+          <div className={cn("flex items-center justify-center gap-2 p-2 rounded-lg border", toneCalloutClass('warning'))}>
+            <Eye className={cn("h-4 w-4", toneTextClass('warning'))} />
+            <span className={cn("text-sm font-medium", toneTextClass('warning'))}>
+              {s('roster_wishes.admin_read_only')}
+            </span>
+          </div>
+        </PageContainer>
+      )}
+
+      <PageContainer as="main" className="relative z-10 py-3 md:py-4" width="workspace">
+        {renderRosterContent()}
+      </PageContainer>
+
+      {renderSeasonDialogs()}
+      {renderMemberDialogs()}
     </GuildWorkspaceShell>
   );
 };

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+
 import { isWishEditingLocked, resolveWishLockState } from '@/lib/wishLock';
 
 describe('resolveWishLockState', () => {

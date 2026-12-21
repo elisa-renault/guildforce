@@ -138,9 +138,8 @@ export const AtlasLibrarySurface = <TDocument extends AtlasSurfaceDocument>({
 
   const documentMeta = selectedDoc ? [
     collectionLabel(selectedDoc.collection),
-    selectedDoc.roster_name
-      ? `${s(`guild.atlas.visibility.${selectedDoc.visibility_type}` as SemanticKey)} - ${selectedDoc.roster_name}`
-      : s(`guild.atlas.visibility.${selectedDoc.visibility_type}` as SemanticKey),
+    s(`guild.atlas.visibility.${selectedDoc.visibility_type}` as SemanticKey),
+    selectedDoc.roster_name,
     formatDate(selectedDoc.updated_at),
   ].filter(Boolean).join(' - ') : '';
 

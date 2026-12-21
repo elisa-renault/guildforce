@@ -501,7 +501,9 @@ describe('Demo page', () => {
     expect(membersByProfile.get('gf-void')?.every((rank) => raidLeaderRanks.has(rank))).toBe(true);
     expect(membersByProfile.get('gf-ash')?.some((rank) => forbiddenRaidLeaderRanks.has(rank))).toBe(false);
     expect(membersByProfile.get('gf-void')?.some((rank) => forbiddenRaidLeaderRanks.has(rank))).toBe(false);
+  });
 
+  it('links each demo main character to the expected profile', () => {
     expect(demoRosterMembers.find((member) => member.character_name === 'Riftcoil')?.rank_name).toBe('Alt');
     expect(demoRosterMembers.find((member) => member.character_name === 'Ashvault')?.rank_name).toBe('Alt');
     expect(demoRosterMembers.find((member) => member.character_name === 'Nethercoil')?.rank_name).toBe('Raider');

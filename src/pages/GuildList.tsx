@@ -1,7 +1,7 @@
 import { Shield, Crown, Loader2, Link as LinkIcon, Users, MapPin, Settings, Star } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { toast } from '@/components/ui/sonner';
+
 
 import { BattleNetIcon } from '@/components/BattleNetIcon';
 import { CosmicBackground } from '@/components/CosmicBackground';
@@ -13,6 +13,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { toast } from '@/components/ui/sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { type GuildNavigationPreference, useUserGuilds } from '@/hooks/useUserGuilds';

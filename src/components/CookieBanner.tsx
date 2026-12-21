@@ -24,7 +24,7 @@ const defaultPreferences: CookiePreferences = {
   marketing: false,
 };
 
-export const getCookiePreferences = (): CookiePreferences | null => {
+const getCookiePreferences = (): CookiePreferences | null => {
   const stored = localStorage.getItem(COOKIE_PREFERENCES_KEY);
   if (stored) {
     try {
@@ -36,7 +36,7 @@ export const getCookiePreferences = (): CookiePreferences | null => {
   return null;
 };
 
-export const hasGivenConsent = (): boolean => {
+const hasGivenConsent = (): boolean => {
   return localStorage.getItem(COOKIE_CONSENT_KEY) === 'true';
 };
 
@@ -230,9 +230,4 @@ export const CookieBanner: React.FC = () => {
       </Dialog>
     </>
   );
-};
-
-// Export a function to reopen cookie preferences
-export const openCookiePreferences = () => {
-  window.dispatchEvent(new CustomEvent('open-cookie-preferences'));
 };

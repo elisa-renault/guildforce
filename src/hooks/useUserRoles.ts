@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+
 import { supabase } from '@/integrations/supabase/client';
 
 type AppRole = 'admin' | 'moderator' | 'user';
@@ -10,15 +11,19 @@ export function useUserRoles(userIds: string[]) {
   const [roles, setRoles] = useState<Map<string, AppRole[]>>(new Map());
   const [loading, setLoading] = useState(true);
 
+  const idsKey = JSON.stringify(userIds);
   useEffect(() => {
+    const ids: string[] = JSON.parse(idsKey);
+    let cancelled = false;
     async function fetchRoles() {
-      if (userIds.length === 0) {
+      if (ids.length === 0) {
+        setRoles(new Map());
         setLoading(false);
         return;
       }
 
       // Filter out already cached users
-      const uncachedIds = userIds.filter(id => !rolesCache.has(id));
+      const uncachedIds = ids.filter(id => !rolesCache.has(id));
       
       if (uncachedIds.length > 0) {
         try {
@@ -41,14 +46,15 @@ export function useUserRoles(userIds: string[]) {
               rolesCache.set(id, rolesByUser.get(id) || []);
             });
           }
-        } catch (err) {
+        } catch {
           // Error fetching roles handled silently
         }
       }
 
+      if (cancelled) return;
       // Build result from cache
       const result = new Map<string, AppRole[]>();
-      userIds.forEach(id => {
+      ids.forEach(id => {
         result.set(id, rolesCache.get(id) || []);
       });
       
@@ -57,7 +63,8 @@ export function useUserRoles(userIds: string[]) {
     }
 
     fetchRoles();
-  }, [userIds.join(',')]);
+    return () => { cancelled = true; };
+  }, [idsKey]);
 
   return { roles, loading };
 }

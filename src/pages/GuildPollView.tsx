@@ -20,6 +20,25 @@ import { findGuildByRouteSlugs } from '@/lib/findGuildByRouteSlugs';
 import { isReadOnlyResponsesView, shouldShowPollResultsPane } from '@/lib/pollViewMode';
 import { capturePostHogProductEvent, trackProductEvent } from '@/lib/productEvents';
 
+const getPollAccess = (
+  isGM: boolean,
+  hasManagePolls: boolean,
+  canViewResults: boolean | null,
+  canRespondToPoll: boolean | null,
+  hasResponded: boolean,
+  isClosed: boolean,
+) => {
+  const canManage = isGM || hasManagePolls;
+  const userCanViewResults = canManage || canViewResults === true;
+  return {
+    userCanViewResults,
+    userCanRespond: canManage || canRespondToPoll === true,
+    accessLoading: !canManage && (canViewResults === null || canRespondToPoll === null),
+    canToggleResults: (canManage || (userCanViewResults && hasResponded)) && !isClosed,
+    canUseCohortFilters: canManage,
+  };
+};
+
 const GuildPollView = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -62,9 +81,8 @@ const GuildPollView = () => {
   const isClosed =
     poll?.status === 'closed' || (poll?.ends_at && new Date(poll.ends_at) < new Date()) || false;
 
-  const userCanViewResults = isGM || hasManagePolls || canViewResults === true;
-  const userCanRespond = isGM || hasManagePolls || canRespondToPoll === true;
-  const accessLoading = !isGM && !hasManagePolls && (canViewResults === null || canRespondToPoll === null);
+  const { userCanViewResults, userCanRespond, accessLoading, canToggleResults, canUseCohortFilters } =
+    getPollAccess(isGM, hasManagePolls, canViewResults, canRespondToPoll, hasResponded, isClosed);
   const requestedView = searchParams.get('view');
   const reviewingClosedResponses = isReadOnlyResponsesView({
     hasResponded,
@@ -81,7 +99,6 @@ const GuildPollView = () => {
     userCanRespond,
     userCanViewResults,
   });
-  const canToggleResults = (isGM || hasManagePolls || (userCanViewResults && hasResponded)) && !isClosed;
   const canOpenFullResults = reviewingClosedResponses && userCanViewResults;
   const {
     summaries: aiSummaries,
@@ -232,7 +249,7 @@ const GuildPollView = () => {
         onOpenFullResults={() => navigate(resultsPath)}
         onSubmit={handleSubmit}
         saving={saving}
-        canUseCohortFilters={isGM || hasManagePolls}
+        canUseCohortFilters={canUseCohortFilters}
         aiSummaries={aiSummaries}
         aiSummariesLoading={aiSummariesLoading}
         aiSummariesError={aiSummariesError}

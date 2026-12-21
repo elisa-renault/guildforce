@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { GuildPoll } from '@/types/poll';
+
 import { PollCard } from '@/components/polls/PollCard';
 import { translationsEn } from '@/i18n/translations.en';
-import type { GuildPoll } from '@/types/poll';
 
 const navigateMock = vi.fn();
 

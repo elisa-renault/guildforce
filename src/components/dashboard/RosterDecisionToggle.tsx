@@ -1,9 +1,10 @@
 import { Armchair, Check, CheckCircle2, ChevronDown, Clock, XCircle } from 'lucide-react';
 import { useState } from 'react';
 
+import type { RosterSelectionStatus } from '@/types/guild';
+
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useLanguage } from '@/contexts/LanguageContext';
-import type { RosterSelectionStatus } from '@/types/guild';
 import { cn } from '@/lib/utils';
 
 interface RosterDecisionToggleProps {

@@ -887,7 +887,7 @@ const Demo = () => {
   );
 
   const showRosterToolbar = view === 'roster' || view === 'analytics';
-  const workspaceToolbar = (
+  const renderWorkspaceToolbar = () => (
     <>
       {showRosterToolbar && (
         <PageContainer className="py-2" width="workspace">
@@ -985,108 +985,123 @@ const Demo = () => {
     </>
   );
 
-  const demoContent = (
-    <>
-      {view === 'overview' && (
-        <DemoOverview
-          members={members}
-          polls={demoPolls}
-        />
-      )}
-
-      {(view === 'roster' || view === 'analytics') && (
-        <DemoRosterWorkspace
-          members={members}
-          filters={filters}
-          setFilters={setFilters}
-          selectedRosterId={selectedRosterId}
-          selectedSeasonId={selectedSeasonId}
-          selectedSeason={selectedSeason}
-          activeTab={activeRosterTab}
-          setActiveTab={setActiveRosterTab}
-          onFakeAction={showDemoActionToast}
-          onValidateWish={handleValidateWish}
-          onSelectionChange={handleSelectionChange}
-          onToggleMemberLock={handleToggleMemberLock}
-          onOpenMemberWishes={handleOpenMemberWishes}
-        />
-      )}
-
-      {view === 'member' && (
-        <DemoMemberWishes
-          member={detailMember}
-          selectedSeason={selectedSeason}
-          onBack={handleBackToRoster}
-          onValidateWish={handleValidateWish}
-          onSelectionChange={handleSelectionChange}
-        />
-      )}
-
-      {view === 'polls' && (
-        <DemoPolls
-          polls={demoPolls}
-          onPublish={handlePublishDemoPoll}
-          onClose={handleCloseDemoPoll}
-          onDelete={handleDeleteDemoPoll}
-          onDuplicate={handleDuplicateDemoPoll}
-        />
-      )}
-      {(view === 'poll-new' || view === 'poll-edit') && (
-        <DemoPollEditor
-          poll={view === 'poll-edit' && pollDetailId ? demoPolls.find((poll) => poll.id === pollDetailId) || null : null}
-          isEditingExisting={view === 'poll-edit'}
-          onSave={handleSaveDemoPoll}
-        />
-      )}
-      {view === 'poll-detail' && (
-        <DemoPollDetail
-          poll={detailPoll}
-          onSubmit={handleSubmitDemoPollResponses}
-        />
-      )}
-      {view === 'poll-results' && <DemoPollResults poll={detailPoll} />}
-      {view === 'members' && <DemoMembers onFakeAction={showDemoActionToast} />}
-      {view === 'atlas' && (
-        <DemoAtlas
-          documents={atlasDocuments}
-          mutating={atlasMutating}
-          onUpdateStatus={handleUpdateAtlasStatus}
-          onDelete={handleDeleteAtlasDocument}
-        />
-      )}
-      {(view === 'atlas-new' || view === 'atlas-edit') && (
-        view === 'atlas-edit' && !atlasEditDocument ? null : (
+  const renderDemoContent = () => {
+    switch (view) {
+      case 'overview':
+        return (
+          <DemoOverview
+            members={members}
+            polls={demoPolls}
+          />
+        );
+      case 'roster':
+      case 'analytics':
+        return (
+          <DemoRosterWorkspace
+            members={members}
+            filters={filters}
+            setFilters={setFilters}
+            selectedRosterId={selectedRosterId}
+            selectedSeasonId={selectedSeasonId}
+            selectedSeason={selectedSeason}
+            activeTab={activeRosterTab}
+            setActiveTab={setActiveRosterTab}
+            onFakeAction={showDemoActionToast}
+            onValidateWish={handleValidateWish}
+            onSelectionChange={handleSelectionChange}
+            onToggleMemberLock={handleToggleMemberLock}
+            onOpenMemberWishes={handleOpenMemberWishes}
+          />
+        );
+      case 'member':
+        return (
+          <DemoMemberWishes
+            member={detailMember}
+            selectedSeason={selectedSeason}
+            onBack={handleBackToRoster}
+            onValidateWish={handleValidateWish}
+            onSelectionChange={handleSelectionChange}
+          />
+        );
+      case 'polls':
+        return (
+          <DemoPolls
+            polls={demoPolls}
+            onPublish={handlePublishDemoPoll}
+            onClose={handleCloseDemoPoll}
+            onDelete={handleDeleteDemoPoll}
+            onDuplicate={handleDuplicateDemoPoll}
+          />
+        );
+      case 'poll-new':
+      case 'poll-edit':
+        return (
+          <DemoPollEditor
+            poll={view === 'poll-edit' ? detailPoll : null}
+            isEditingExisting={view === 'poll-edit'}
+            onSave={handleSaveDemoPoll}
+          />
+        );
+      case 'poll-detail':
+        return (
+          <DemoPollDetail
+            poll={detailPoll}
+            onSubmit={handleSubmitDemoPollResponses}
+          />
+        );
+      case 'poll-results':
+        return <DemoPollResults poll={detailPoll} />;
+      case 'members':
+        return <DemoMembers onFakeAction={showDemoActionToast} />;
+      case 'atlas':
+        return (
+          <DemoAtlas
+            documents={atlasDocuments}
+            mutating={atlasMutating}
+            onUpdateStatus={handleUpdateAtlasStatus}
+            onDelete={handleDeleteAtlasDocument}
+          />
+        );
+      case 'atlas-new':
+      case 'atlas-edit':
+        if (view === 'atlas-edit' && !atlasEditDocument) return null;
+        return (
           <DemoAtlasEditor
             document={view === 'atlas-edit' ? atlasEditDocument : null}
             mutating={atlasMutating}
             onSave={handleSaveAtlasDocument}
           />
-        )
-      )}
-      {view === 'vault' && (
-        <DemoVault
-          secrets={vaultSecrets}
-          mutating={vaultMutating}
-          createSecret={handleCreateVaultSecret}
-          updateSecret={handleUpdateVaultSecret}
-          rotateSecret={handleRotateVaultSecret}
-          onArchive={handleArchiveVaultSecret}
-          revealSecret={handleRevealVaultSecret}
-          loadSecretAccessRules={handleLoadVaultAccessRules}
-          saveSecretAccessRules={handleSaveVaultAccessRules}
-          uploadIllustration={handleUploadVaultIllustration}
-        />
-      )}
-      {view === 'settings' && (
-        <DemoSettings
-          activeSection={activeSettingsSection}
-          visibleSections={demoSettingsSections}
-          onSectionChange={handleDemoSettingsSectionChange}
-          onFakeAction={showDemoActionToast}
-        />
-      )}
-    </>
-  );
+        );
+      case 'vault':
+        return (
+          <DemoVault
+            secrets={vaultSecrets}
+            mutating={vaultMutating}
+            createSecret={handleCreateVaultSecret}
+            updateSecret={handleUpdateVaultSecret}
+            rotateSecret={handleRotateVaultSecret}
+            onArchive={handleArchiveVaultSecret}
+            revealSecret={handleRevealVaultSecret}
+            loadSecretAccessRules={handleLoadVaultAccessRules}
+            saveSecretAccessRules={handleSaveVaultAccessRules}
+            uploadIllustration={handleUploadVaultIllustration}
+          />
+        );
+      case 'settings':
+        return (
+          <DemoSettings
+            activeSection={activeSettingsSection}
+            visibleSections={demoSettingsSections}
+            onSectionChange={handleDemoSettingsSectionChange}
+            onFakeAction={showDemoActionToast}
+          />
+        );
+      default:
+        return null;
+    }
+  };
+
+  const demoContent = renderDemoContent();
 
   if (view === 'settings') {
     return demoContent;
@@ -1101,7 +1116,7 @@ const Demo = () => {
       hasSettingsPermission={hasDemoSettingsPermission}
       hasVaultAccess={hasDemoVaultAccess}
       activeTab={toWorkspaceTab(view)}
-      toolbar={workspaceToolbar}
+      toolbar={renderWorkspaceToolbar()}
     >
       {demoViewUsesOwnPageContainer(view) ? (
         demoContent
@@ -2464,6 +2479,168 @@ const DemoMembers = ({ onFakeAction }: { onFakeAction: () => void }) => {
     );
   };
 
+  const renderGuildforceFilter = () => (
+    <Popover open={guildforceOpen} onOpenChange={setGuildforceOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className={cn(
+            filterControlClassName,
+            mobileFilterButtonClassName,
+            'md:min-w-[150px]',
+            hasGuildforceFilter && activeFilterControlClassName,
+          )}
+        >
+          {guildforceFilter === 'guildforce' && (
+            <span className="flex items-center gap-1.5 text-healer">
+              <CheckCircle2 className="h-4 w-4" />
+              <span>{memberUi.guildforceLabel}</span>
+            </span>
+          )}
+          {guildforceFilter === 'not-guildforce' && (
+            <span className="flex items-center gap-1.5 text-muted-foreground">
+              <XCircle className="h-4 w-4" />
+              <span>{memberUi.notRegistered}</span>
+            </span>
+          )}
+          {guildforceFilter === 'all' && (
+            <span className="text-foreground/70">{memberUi.guildforceLabel}</span>
+          )}
+          <ChevronDown className="h-3.5 w-3.5 flex-shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="z-50 w-48 border-border bg-card p-1.5" align="start">
+        <div className="flex flex-col gap-0.5">
+          {hasGuildforceFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setGuildforceFilter('all');
+                setCurrentPage(1);
+              }}
+              className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-primary/10"
+            >
+              <X className="h-3.5 w-3.5 flex-shrink-0" />
+              <span>{t.dashboard.clear}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setGuildforceFilter('guildforce');
+              setGuildforceOpen(false);
+              setCurrentPage(1);
+            }}
+            className={cn(
+              'flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors',
+              guildforceFilter === 'guildforce' ? 'bg-primary/20' : 'hover:bg-primary/10',
+            )}
+          >
+            {guildforceFilter === 'guildforce' && <Check className="h-3.5 w-3.5 flex-shrink-0" />}
+            <CheckCircle2 className="h-4 w-4 text-healer" />
+            <span className="text-healer">{memberUi.onGuildforce}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setGuildforceFilter('not-guildforce');
+              setGuildforceOpen(false);
+              setCurrentPage(1);
+            }}
+            className={cn(
+              'flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors',
+              guildforceFilter === 'not-guildforce' ? 'bg-primary/20' : 'hover:bg-primary/10',
+            )}
+          >
+            {guildforceFilter === 'not-guildforce' && <Check className="h-3.5 w-3.5 flex-shrink-0" />}
+            <XCircle className="h-4 w-4 text-muted-foreground" />
+            <span>{memberUi.notRegisteredPlural}</span>
+          </button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+
+  const renderMainCharacterFilter = () => (
+    <Popover open={mainOpen} onOpenChange={setMainOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className={cn(
+            filterControlClassName,
+            mobileFilterButtonClassName,
+            'md:min-w-[130px]',
+            hasMainFilter && activeFilterControlClassName,
+          )}
+        >
+          {mainFilter === 'main-only' && (
+            <span className="flex items-center gap-1.5 text-warning">
+              <Star className="h-4 w-4 fill-warning" />
+              <span>{memberUi.mains}</span>
+            </span>
+          )}
+          {mainFilter === 'alts-only' && (
+            <span className="text-muted-foreground">{memberUi.alts}</span>
+          )}
+          {mainFilter === 'all' && (
+            <span className="text-foreground/70">{memberUi.mainAlt}</span>
+          )}
+          <ChevronDown className="h-3.5 w-3.5 flex-shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="z-50 w-48 border-border bg-card p-1.5" align="start">
+        <div className="flex flex-col gap-0.5">
+          {hasMainFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setMainFilter('all');
+                setCurrentPage(1);
+              }}
+              className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-primary/10"
+            >
+              <X className="h-3.5 w-3.5 flex-shrink-0" />
+              <span>{t.dashboard.clear}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setMainFilter('main-only');
+              setMainOpen(false);
+              setCurrentPage(1);
+            }}
+            className={cn(
+              'flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors',
+              mainFilter === 'main-only' ? 'bg-primary/20' : 'hover:bg-primary/10',
+            )}
+          >
+            {mainFilter === 'main-only' && <Check className="h-3.5 w-3.5 flex-shrink-0" />}
+            <Star className="h-4 w-4 fill-warning text-warning" />
+            <span className="text-warning">{memberUi.mainsOnly}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMainFilter('alts-only');
+              setMainOpen(false);
+              setCurrentPage(1);
+            }}
+            className={cn(
+              'flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors',
+              mainFilter === 'alts-only' ? 'bg-primary/20' : 'hover:bg-primary/10',
+            )}
+          >
+            {mainFilter === 'alts-only' && <Check className="h-3.5 w-3.5 flex-shrink-0" />}
+            <span>{memberUi.altsOnly}</span>
+          </button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+
   return (
     <>
       <FilterBar className="grid grid-cols-2 gap-2 overflow-visible pb-0 md:flex md:flex-wrap md:items-center">
@@ -2619,163 +2796,9 @@ const DemoMembers = ({ onFakeAction }: { onFakeAction: () => void }) => {
           </PopoverContent>
         </Popover>
 
-        <Popover open={guildforceOpen} onOpenChange={setGuildforceOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              className={cn(
-                filterControlClassName,
-                mobileFilterButtonClassName,
-                'md:min-w-[150px]',
-                hasGuildforceFilter && activeFilterControlClassName,
-              )}
-            >
-              {guildforceFilter === 'guildforce' && (
-                <span className="flex items-center gap-1.5 text-healer">
-                  <CheckCircle2 className="h-4 w-4" />
-                  <span>{memberUi.guildforceLabel}</span>
-                </span>
-              )}
-              {guildforceFilter === 'not-guildforce' && (
-                <span className="flex items-center gap-1.5 text-muted-foreground">
-                  <XCircle className="h-4 w-4" />
-                  <span>{memberUi.notRegistered}</span>
-                </span>
-              )}
-              {guildforceFilter === 'all' && (
-                <span className="text-foreground/70">{memberUi.guildforceLabel}</span>
-              )}
-              <ChevronDown className="h-3.5 w-3.5 flex-shrink-0 opacity-50" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="z-50 w-48 border-border bg-card p-1.5" align="start">
-            <div className="flex flex-col gap-0.5">
-              {hasGuildforceFilter && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGuildforceFilter('all');
-                    setCurrentPage(1);
-                  }}
-                  className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-primary/10"
-                >
-                  <X className="h-3.5 w-3.5 flex-shrink-0" />
-                  <span>{t.dashboard.clear}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setGuildforceFilter('guildforce');
-                  setGuildforceOpen(false);
-                  setCurrentPage(1);
-                }}
-                className={cn(
-                  'flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors',
-                  guildforceFilter === 'guildforce' ? 'bg-primary/20' : 'hover:bg-primary/10',
-                )}
-              >
-                {guildforceFilter === 'guildforce' && <Check className="h-3.5 w-3.5 flex-shrink-0" />}
-                <CheckCircle2 className="h-4 w-4 text-healer" />
-                <span className="text-healer">{memberUi.onGuildforce}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setGuildforceFilter('not-guildforce');
-                  setGuildforceOpen(false);
-                  setCurrentPage(1);
-                }}
-                className={cn(
-                  'flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors',
-                  guildforceFilter === 'not-guildforce' ? 'bg-primary/20' : 'hover:bg-primary/10',
-                )}
-              >
-                {guildforceFilter === 'not-guildforce' && <Check className="h-3.5 w-3.5 flex-shrink-0" />}
-                <XCircle className="h-4 w-4 text-muted-foreground" />
-                <span>{memberUi.notRegisteredPlural}</span>
-              </button>
-            </div>
-          </PopoverContent>
-        </Popover>
+        {renderGuildforceFilter()}
 
-        <Popover open={mainOpen} onOpenChange={setMainOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              className={cn(
-                filterControlClassName,
-                mobileFilterButtonClassName,
-                'md:min-w-[130px]',
-                hasMainFilter && activeFilterControlClassName,
-              )}
-            >
-              {mainFilter === 'main-only' && (
-                <span className="flex items-center gap-1.5 text-warning">
-                  <Star className="h-4 w-4 fill-warning" />
-                  <span>{memberUi.mains}</span>
-                </span>
-              )}
-              {mainFilter === 'alts-only' && (
-                <span className="text-muted-foreground">{memberUi.alts}</span>
-              )}
-              {mainFilter === 'all' && (
-                <span className="text-foreground/70">{memberUi.mainAlt}</span>
-              )}
-              <ChevronDown className="h-3.5 w-3.5 flex-shrink-0 opacity-50" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="z-50 w-48 border-border bg-card p-1.5" align="start">
-            <div className="flex flex-col gap-0.5">
-              {hasMainFilter && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMainFilter('all');
-                    setCurrentPage(1);
-                  }}
-                  className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-primary/10"
-                >
-                  <X className="h-3.5 w-3.5 flex-shrink-0" />
-                  <span>{t.dashboard.clear}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setMainFilter('main-only');
-                  setMainOpen(false);
-                  setCurrentPage(1);
-                }}
-                className={cn(
-                  'flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors',
-                  mainFilter === 'main-only' ? 'bg-primary/20' : 'hover:bg-primary/10',
-                )}
-              >
-                {mainFilter === 'main-only' && <Check className="h-3.5 w-3.5 flex-shrink-0" />}
-                <Star className="h-4 w-4 fill-warning text-warning" />
-                <span className="text-warning">{memberUi.mainsOnly}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMainFilter('alts-only');
-                  setMainOpen(false);
-                  setCurrentPage(1);
-                }}
-                className={cn(
-                  'flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors',
-                  mainFilter === 'alts-only' ? 'bg-primary/20' : 'hover:bg-primary/10',
-                )}
-              >
-                {mainFilter === 'alts-only' && <Check className="h-3.5 w-3.5 flex-shrink-0" />}
-                <span>{memberUi.altsOnly}</span>
-              </button>
-            </div>
-          </PopoverContent>
-        </Popover>
+        {renderMainCharacterFilter()}
       </FilterBar>
 
       <div className="space-y-2 md:hidden">

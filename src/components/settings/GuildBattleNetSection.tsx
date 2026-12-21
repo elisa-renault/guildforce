@@ -33,6 +33,16 @@ type EdgeFunctionError = Error & {
   };
 };
 
+async function getFunctionErrorMessage(error: EdgeFunctionError | null, data: { error?: string } | null) {
+  if (!error) return data?.error || '';
+  try {
+    const context = await error.context?.json?.();
+    return context?.error || error.message || '';
+  } catch {
+    return error.message || '';
+  }
+}
+
 export const GuildBattleNetSurface = ({
   isOwnerOrGM,
   syncing,
@@ -203,20 +213,7 @@ export const GuildBattleNetSection = ({
         },
       });
 
-      // Extract error message from various possible locations
-      // FunctionsHttpError stores context, or error could be in data
-      let errorMessage = '';
-      if (error) {
-        // Try to get message from error context (FunctionsHttpError)
-        try {
-          const context = await (error as EdgeFunctionError).context?.json?.();
-          errorMessage = context?.error || error.message || '';
-        } catch {
-          errorMessage = error.message || '';
-        }
-      } else if (data?.error) {
-        errorMessage = data.error;
-      }
+      const errorMessage = await getFunctionErrorMessage(error, data);
 
       const isTokenExpired = errorMessage.includes('expired') || errorMessage.includes('reconnect');
 
@@ -283,17 +280,7 @@ export const GuildBattleNetSection = ({
         },
       });
 
-      let errorMessage = '';
-      if (error) {
-        try {
-          const context = await (error as EdgeFunctionError).context?.json?.();
-          errorMessage = context?.error || error.message || '';
-        } catch {
-          errorMessage = error.message || '';
-        }
-      } else if (data?.error) {
-        errorMessage = data.error;
-      }
+      const errorMessage = await getFunctionErrorMessage(error, data);
 
       if (error || data?.error) {
         toast({

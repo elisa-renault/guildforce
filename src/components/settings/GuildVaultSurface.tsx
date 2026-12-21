@@ -120,6 +120,14 @@ const initialFormState: CreateFormState = {
 const isLinkableUrl = (value: string | null): value is string =>
   typeof value === 'string' && /^https?:\/\//i.test(value);
 
+function describeReveal(revealed: RevealedSecretState | undefined, nowTs: number) {
+  const credentials = revealed && 'password' in revealed.payload ? revealed.payload : null;
+  const remainingSeconds = revealed
+    ? Math.max(0, Math.ceil((new Date(revealed.expiresAt).getTime() - nowTs) / 1000))
+    : 0;
+  return { credentials, remainingSeconds, progressValue: (remainingSeconds / 60) * 100 };
+}
+
 function getRevealedText(payload: GuildSecretPayload) {
   if ('password' in payload) return payload.password;
   if ('token' in payload) return payload.token;
@@ -772,7 +780,7 @@ export const GuildVaultSurface = ({
         <div className="space-y-2">
           {secrets.map((secret) => {
             const revealed = revealedSecrets[secret.id];
-            const credentials = revealed && 'password' in revealed.payload ? revealed.payload : null;
+            const { credentials, remainingSeconds, progressValue } = describeReveal(revealed, nowTs);
             const showAccessEditor = Boolean(accessEditorOpen[secret.id]);
             const accessDraft = accessDrafts[secret.id] ?? createEmptyGuildSecretAccessRulesCompact();
             const accessSummary = summarizeCompactAccessRules(accessDraft, {
@@ -782,10 +790,7 @@ export const GuildVaultSurface = ({
               members: vault.access.summaryMembers,
               globalOnly: vault.access.empty,
             });
-            const remainingSeconds = revealed
-              ? Math.max(0, Math.ceil((new Date(revealed.expiresAt).getTime() - nowTs) / 1000))
-              : 0;
-            const progressValue = (remainingSeconds / 60) * 100;
+
 
             return (
               <div key={secret.id} className="rounded border border-border/35 bg-card/20 p-3">

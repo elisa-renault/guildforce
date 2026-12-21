@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
 import { format } from 'date-fns';
 import { AlertTriangle, CheckCircle, Clock, Eye, RefreshCw, Trash2, XCircle } from 'lucide-react';
-import { toast } from '@/components/ui/sonner';
+import { useCallback, useEffect, useState } from 'react';
+
+import type { Json } from '@/integrations/supabase/types';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -10,12 +11,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { toast } from '@/components/ui/sonner';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { supabase } from '@/integrations/supabase/client';
-import type { Json } from '@/integrations/supabase/types';
 import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
+import { supabase } from '@/integrations/supabase/client';
 import { DATE_LOCALE_BY_LANGUAGE } from '@/lib/dateLocale';
 import log from '@/lib/logger';
 

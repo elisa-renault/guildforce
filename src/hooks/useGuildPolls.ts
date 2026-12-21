@@ -1,9 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import log from '@/lib/logger';
-import { supabase } from '@/integrations/supabase/client';
-import { useAuth } from '@/contexts/AuthContext';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { toast } from '@/components/ui/sonner';
+
+import type { Tables } from '@/integrations/supabase/types';
 import type {
   GuildPoll,
   GuildPollQuestion,
@@ -15,7 +12,14 @@ import type {
   PollResultsVisibilityLevel,
   ResponseValue,
 } from '@/types/poll';
+
+import { getPollConditionUpdates } from '@/components/polls/pollConditionUpdates';
+import { toast } from '@/components/ui/sonner';
+import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { resolveSemanticMessage } from '@/i18n/semantic';
+import { supabase } from '@/integrations/supabase/client';
+import log from '@/lib/logger';
 import { canListPoll } from '@/lib/pollAccess';
 import { readPollQuestion, readPollResponses } from '@/lib/pollRows';
 
@@ -314,6 +318,129 @@ export const usePollResults = (pollId: string | undefined) => {
   return { poll, loading, refetch: fetchResults };
 };
 
+const insertPollQuestions = async (pollId: string, data: PollFormData) => {
+  let globalOrder = 0;
+  // Create sections and their questions (without conditions first)
+  for (let sIndex = 0; sIndex < data.sections.length; sIndex++) {
+    const section = data.sections[sIndex];
+
+    const { data: sectionData, error: sectionError } = await supabase
+      .from('guild_poll_sections')
+      .insert({
+        poll_id: pollId,
+        title: section.title,
+        description: section.description || null,
+        display_order: sIndex,
+      })
+      .select('id')
+      .single();
+
+    if (sectionError) throw sectionError;
+
+    // Create section questions without conditions
+    if (section.questions.length > 0) {
+      const sectionQuestions = section.questions.map((q, qIndex) => ({
+        poll_id: pollId,
+        section_id: sectionData.id,
+        question_text: q.question_text,
+        question_type: q.question_type,
+        analysis_intent: q.analysis_intent ?? 'decision',
+        is_required: q.is_required,
+        display_order: globalOrder + qIndex,
+        options: q.options,
+        scale_config: q.scale_config || null,
+        allow_other: q.allow_other ?? false,
+        condition: null, // Insert without condition first
+      }));
+
+      const { error: questionsError } = await supabase
+        .from('guild_poll_questions')
+        .insert(sectionQuestions);
+
+      if (questionsError) throw questionsError;
+      globalOrder += section.questions.length;
+    }
+  }
+
+  // Create questions without section (without conditions first)
+  if (data.questions.length > 0) {
+    const questionsToInsert = data.questions.map((q, index) => ({
+      poll_id: pollId,
+      section_id: null,
+      question_text: q.question_text,
+      question_type: q.question_type,
+      analysis_intent: q.analysis_intent ?? 'decision',
+      is_required: q.is_required,
+      display_order: globalOrder + index,
+      options: q.options,
+      scale_config: q.scale_config || null,
+      allow_other: q.allow_other ?? false,
+      condition: null, // Insert without condition first
+    }));
+
+    const { error: questionsError } = await supabase
+      .from('guild_poll_questions')
+      .insert(questionsToInsert);
+
+    if (questionsError) throw questionsError;
+  }
+
+  // Fetch all inserted questions to build display_order -> UUID map
+  const { data: insertedQuestions, error: fetchError } = await supabase
+    .from('guild_poll_questions')
+    .select('id, display_order')
+    .eq('poll_id', pollId)
+    .order('display_order');
+
+  if (fetchError) throw fetchError;
+
+  const displayOrderToUuid: Record<number, string> = {};
+  insertedQuestions?.forEach(q => {
+    displayOrderToUuid[q.display_order] = q.id;
+  });
+
+  for (const { id, condition } of getPollConditionUpdates(data, displayOrderToUuid)) {
+    const { error } = await supabase.from('guild_poll_questions').update({ condition }).eq('id', id);
+    if (error) throw error;
+  }
+};
+
+const copyPollConditions = async (
+  questions: Tables<'guild_poll_questions'>[],
+  newQuestions: Pick<Tables<'guild_poll_questions'>, 'id' | 'display_order'>[],
+) => {
+  const questionIdMap: Record<string, string> = {};
+  // Build mapping from old question to new question by display_order
+  const orderedOldQuestions = [...questions].sort((a, b) => a.display_order - b.display_order);
+  const orderedNewQuestions = [...(newQuestions || [])].sort((a, b) => a.display_order - b.display_order);
+
+  orderedOldQuestions.forEach((oldQ, idx) => {
+    if (orderedNewQuestions[idx]) {
+      questionIdMap[oldQ.id] = orderedNewQuestions[idx].id;
+    }
+  });
+
+  // Second pass: update conditions with new question IDs
+  for (const q of questions) {
+    if (q.condition && typeof q.condition === 'object') {
+      const condition = q.condition as { question_id?: string };
+      if (condition.question_id && questionIdMap[condition.question_id]) {
+        const newCondition = {
+          ...condition,
+          question_id: questionIdMap[condition.question_id],
+        };
+        const newQuestionId = questionIdMap[q.id];
+        if (newQuestionId) {
+          await supabase
+            .from('guild_poll_questions')
+            .update({ condition: newCondition })
+            .eq('id', newQuestionId);
+        }
+      }
+    }
+  }
+};
+
 export const usePollMutations = () => {
   const { user } = useAuth();
   const { t, language } = useLanguage();
@@ -345,168 +472,7 @@ export const usePollMutations = () => {
 
       if (pollError) throw pollError;
 
-      // Build a mapping from temp IDs (editor format) to display_order
-      // This helps us remap conditions after questions are inserted
-      const tempIdToDisplayOrder: Record<string, number> = {};
-      let globalOrder = 0;
-
-      // Map section questions
-      // IMPORTANT: the condition editor often references questions using the editor IDs
-      // (ex: "general-q-0") while existing questions have UUIDs.
-      // We map BOTH so condition remapping works in all cases.
-      for (let sIndex = 0; sIndex < data.sections.length; sIndex++) {
-        const section = data.sections[sIndex];
-        section.questions.forEach((q, qIndex) => {
-          const editorId = `section-${sIndex}-q-${qIndex}`;
-          const displayOrder = globalOrder + qIndex;
-          tempIdToDisplayOrder[editorId] = displayOrder;
-          if (q.id) tempIdToDisplayOrder[q.id] = displayOrder;
-        });
-        globalOrder += section.questions.length;
-      }
-
-      // Map general questions
-      data.questions.forEach((q, qIndex) => {
-        const editorId = `general-q-${qIndex}`;
-        const displayOrder = globalOrder + qIndex;
-        tempIdToDisplayOrder[editorId] = displayOrder;
-        if (q.id) tempIdToDisplayOrder[q.id] = displayOrder;
-      });
-
-      // Reset globalOrder for actual insertion
-      globalOrder = 0;
-      const sectionIdMap: Record<number, string> = {};
-
-      // Create sections and their questions (without conditions first)
-      for (let sIndex = 0; sIndex < data.sections.length; sIndex++) {
-        const section = data.sections[sIndex];
-        
-        const { data: sectionData, error: sectionError } = await supabase
-          .from('guild_poll_sections')
-          .insert({
-            poll_id: poll.id,
-            title: section.title,
-            description: section.description || null,
-            display_order: sIndex,
-          })
-          .select('id')
-          .single();
-
-        if (sectionError) throw sectionError;
-        sectionIdMap[sIndex] = sectionData.id;
-
-        // Create section questions without conditions
-        if (section.questions.length > 0) {
-          const sectionQuestions = section.questions.map((q, qIndex) => ({
-            poll_id: poll.id,
-            section_id: sectionData.id,
-            question_text: q.question_text,
-            question_type: q.question_type,
-            analysis_intent: q.analysis_intent ?? 'decision',
-            is_required: q.is_required,
-            display_order: globalOrder + qIndex,
-            options: q.options,
-            scale_config: q.scale_config || null,
-            allow_other: q.allow_other ?? false,
-            condition: null, // Insert without condition first
-          }));
-
-          const { error: questionsError } = await supabase
-            .from('guild_poll_questions')
-            .insert(sectionQuestions);
-
-          if (questionsError) throw questionsError;
-          globalOrder += section.questions.length;
-        }
-      }
-
-      // Create questions without section (without conditions first)
-      if (data.questions.length > 0) {
-        const questionsToInsert = data.questions.map((q, index) => ({
-          poll_id: poll.id,
-          section_id: null,
-          question_text: q.question_text,
-          question_type: q.question_type,
-          analysis_intent: q.analysis_intent ?? 'decision',
-          is_required: q.is_required,
-          display_order: globalOrder + index,
-          options: q.options,
-          scale_config: q.scale_config || null,
-          allow_other: q.allow_other ?? false,
-          condition: null, // Insert without condition first
-        }));
-
-        const { error: questionsError } = await supabase
-          .from('guild_poll_questions')
-          .insert(questionsToInsert);
-
-        if (questionsError) throw questionsError;
-      }
-
-      // Fetch all inserted questions to build display_order -> UUID map
-      const { data: insertedQuestions, error: fetchError } = await supabase
-        .from('guild_poll_questions')
-        .select('id, display_order')
-        .eq('poll_id', poll.id)
-        .order('display_order');
-
-      if (fetchError) throw fetchError;
-
-      const displayOrderToUuid: Record<number, string> = {};
-      insertedQuestions?.forEach(q => {
-        displayOrderToUuid[q.display_order] = q.id;
-      });
-
-      // Now update questions that have conditions with real UUIDs
-      const allQuestions = [
-        ...data.sections.flatMap((s, sIndex) =>
-          s.questions.map((q, qIndex) => {
-            const editorId = `section-${sIndex}-q-${qIndex}`;
-            return {
-              ...q,
-              editorId,
-              tempId: q.id || editorId,
-            };
-          })
-        ),
-        ...data.questions.map((q, qIndex) => {
-          const editorId = `general-q-${qIndex}`;
-          return {
-            ...q,
-            editorId,
-            tempId: q.id || editorId,
-          };
-        }),
-      ];
-
-      for (const q of allQuestions) {
-        if (q.condition?.question_id) {
-          // Find the display_order of the source question
-          const sourceDisplayOrder = tempIdToDisplayOrder[q.condition.question_id];
-          const sourceUuid = displayOrderToUuid[sourceDisplayOrder];
-
-          if (sourceUuid) {
-            // Find this question's UUID
-            const thisDisplayOrder =
-              tempIdToDisplayOrder[q.tempId] ?? tempIdToDisplayOrder[q.editorId];
-            const thisUuid = displayOrderToUuid[thisDisplayOrder];
-
-            if (thisUuid) {
-              const updatedCondition = {
-                ...q.condition,
-                question_id: sourceUuid,
-              };
-
-              const { error: condError } = await supabase
-                .from('guild_poll_questions')
-                .update({ condition: updatedCondition })
-                .eq('id', thisUuid);
-
-              if (condError) throw condError;
-            }
-          }
-        }
-      }
+      await insertPollQuestions(poll.id, data);
 
       return poll.id;
     } catch (error) {
@@ -656,161 +622,7 @@ export const usePollMutations = () => {
 
       if (deleteSectionsError) throw deleteSectionsError;
 
-      // Build a mapping from temp IDs (editor format) to display_order
-      const tempIdToDisplayOrder: Record<string, number> = {};
-      let globalOrder = 0;
-
-      // Map section questions
-      // IMPORTANT: map BOTH editor IDs and UUIDs so remapping works when editing existing polls.
-      for (let sIndex = 0; sIndex < data.sections.length; sIndex++) {
-        const section = data.sections[sIndex];
-        section.questions.forEach((q, qIndex) => {
-          const editorId = `section-${sIndex}-q-${qIndex}`;
-          const displayOrder = globalOrder + qIndex;
-          tempIdToDisplayOrder[editorId] = displayOrder;
-          if (q.id) tempIdToDisplayOrder[q.id] = displayOrder;
-        });
-        globalOrder += section.questions.length;
-      }
-
-      // Map general questions
-      data.questions.forEach((q, qIndex) => {
-        const editorId = `general-q-${qIndex}`;
-        const displayOrder = globalOrder + qIndex;
-        tempIdToDisplayOrder[editorId] = displayOrder;
-        if (q.id) tempIdToDisplayOrder[q.id] = displayOrder;
-      });
-
-      // Reset globalOrder for actual insertion
-      globalOrder = 0;
-
-      // Recreate sections and questions (without conditions first)
-      for (let sIndex = 0; sIndex < data.sections.length; sIndex++) {
-        const section = data.sections[sIndex];
-        
-        const { data: sectionData, error: sectionError } = await supabase
-          .from('guild_poll_sections')
-          .insert({
-            poll_id: pollId,
-            title: section.title,
-            description: section.description || null,
-            display_order: sIndex,
-          })
-          .select('id')
-          .single();
-
-        if (sectionError) throw sectionError;
-
-        if (section.questions.length > 0) {
-          const sectionQuestions = section.questions.map((q, qIndex) => ({
-            poll_id: pollId,
-            section_id: sectionData.id,
-            question_text: q.question_text,
-            question_type: q.question_type,
-            analysis_intent: q.analysis_intent ?? 'decision',
-            is_required: q.is_required,
-            display_order: globalOrder + qIndex,
-            options: q.options,
-            scale_config: q.scale_config || null,
-            allow_other: q.allow_other ?? false,
-            condition: null, // Insert without condition first
-          }));
-
-          const { error: questionsError } = await supabase
-            .from('guild_poll_questions')
-            .insert(sectionQuestions);
-
-          if (questionsError) throw questionsError;
-          globalOrder += section.questions.length;
-        }
-      }
-
-      if (data.questions.length > 0) {
-        const questionsToInsert = data.questions.map((q, index) => ({
-          poll_id: pollId,
-          section_id: null,
-          question_text: q.question_text,
-          question_type: q.question_type,
-          analysis_intent: q.analysis_intent ?? 'decision',
-          is_required: q.is_required,
-          display_order: globalOrder + index,
-          options: q.options,
-          scale_config: q.scale_config || null,
-          allow_other: q.allow_other ?? false,
-          condition: null, // Insert without condition first
-        }));
-
-        const { error: questionsError } = await supabase
-          .from('guild_poll_questions')
-          .insert(questionsToInsert);
-
-        if (questionsError) throw questionsError;
-      }
-
-      // Fetch all inserted questions to build display_order -> UUID map
-      const { data: insertedQuestions, error: fetchError } = await supabase
-        .from('guild_poll_questions')
-        .select('id, display_order')
-        .eq('poll_id', pollId)
-        .order('display_order');
-
-      if (fetchError) throw fetchError;
-
-      const displayOrderToUuid: Record<number, string> = {};
-      insertedQuestions?.forEach(q => {
-        displayOrderToUuid[q.display_order] = q.id;
-      });
-
-      // Now update questions that have conditions with real UUIDs
-      const allQuestions = [
-        ...data.sections.flatMap((s, sIndex) =>
-          s.questions.map((q, qIndex) => {
-            const editorId = `section-${sIndex}-q-${qIndex}`;
-            return {
-              ...q,
-              editorId,
-              tempId: q.id || editorId,
-            };
-          })
-        ),
-        ...data.questions.map((q, qIndex) => {
-          const editorId = `general-q-${qIndex}`;
-          return {
-            ...q,
-            editorId,
-            tempId: q.id || editorId,
-          };
-        }),
-      ];
-
-      for (const q of allQuestions) {
-        if (q.condition?.question_id) {
-          // Find the display_order of the source question
-          const sourceDisplayOrder = tempIdToDisplayOrder[q.condition.question_id];
-          const sourceUuid = displayOrderToUuid[sourceDisplayOrder];
-
-          if (sourceUuid) {
-            // Find this question's UUID
-            const thisDisplayOrder =
-              tempIdToDisplayOrder[q.tempId] ?? tempIdToDisplayOrder[q.editorId];
-            const thisUuid = displayOrderToUuid[thisDisplayOrder];
-
-            if (thisUuid) {
-              const updatedCondition = {
-                ...q.condition,
-                question_id: sourceUuid,
-              };
-
-              const { error: condError } = await supabase
-                .from('guild_poll_questions')
-                .update({ condition: updatedCondition })
-                .eq('id', thisUuid);
-
-              if (condError) throw condError;
-            }
-          }
-        }
-      }
+      await insertPollQuestions(pollId, data);
 
       toast.success(sm('polls.mutations.questions_updated'));
       return true;
@@ -1253,7 +1065,6 @@ export const usePollMutations = () => {
       // Duplicate questions
       if (questions && questions.length > 0) {
         // First pass: create questions and map old IDs to new ones
-        const questionIdMap: Record<string, string> = {};
         const questionsToInsert = [];
 
         for (const q of questions) {
@@ -1279,35 +1090,7 @@ export const usePollMutations = () => {
 
         if (questionsError) throw questionsError;
 
-        // Build mapping from old question to new question by display_order
-        const orderedOldQuestions = [...questions].sort((a, b) => a.display_order - b.display_order);
-        const orderedNewQuestions = [...(newQuestions || [])].sort((a, b) => a.display_order - b.display_order);
-
-        orderedOldQuestions.forEach((oldQ, idx) => {
-          if (orderedNewQuestions[idx]) {
-            questionIdMap[oldQ.id] = orderedNewQuestions[idx].id;
-          }
-        });
-
-        // Second pass: update conditions with new question IDs
-        for (const q of questions) {
-          if (q.condition && typeof q.condition === 'object') {
-            const condition = q.condition as { question_id?: string };
-            if (condition.question_id && questionIdMap[condition.question_id]) {
-              const newCondition = {
-                ...condition,
-                question_id: questionIdMap[condition.question_id],
-              };
-              const newQuestionId = questionIdMap[q.id];
-              if (newQuestionId) {
-                await supabase
-                  .from('guild_poll_questions')
-                  .update({ condition: newCondition })
-                  .eq('id', newQuestionId);
-              }
-            }
-          }
-        }
+        await copyPollConditions(questions, newQuestions || []);
       }
 
       return newPoll.id;

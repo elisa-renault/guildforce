@@ -1,17 +1,19 @@
-import React, { forwardRef } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Textarea } from '@/components/ui/textarea';
-import { AlignLeft, Calendar, CalendarClock, CheckSquare, Clock, GripHorizontal, ListOrdered, SlidersHorizontal, Star, CircleDot, Plus, Trash2, X, ArrowUp, ArrowDown } from 'lucide-react';
+import { AlignLeft, Calendar, CalendarClock, CheckSquare, Clock, GripHorizontal, ListOrdered, SlidersHorizontal, Star, CircleDot, Trash2 } from 'lucide-react';
+import { forwardRef, useCallback } from 'react';
+
+import { PollQuestionFields } from './PollQuestionFields';
 import { QuestionConditionEditor } from './QuestionConditionEditor';
-import type { QuestionFormData, PollQuestionType, ScaleConfig, QuestionCondition } from '@/types/poll';
+import type { QuestionFormData, PollQuestionType, QuestionCondition } from '@/types/poll';
+
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { resolveSemanticMessage } from '@/i18n/semantic';
 
 interface SortableQuestionProps {
@@ -26,6 +28,46 @@ interface SortableQuestionProps {
   isActive?: boolean;
   onActivate?: () => void;
 }
+
+const QuestionPreview = ({ question, typeLabel }: { question: QuestionFormData; typeLabel: string }) => {
+  const { language, t } = useLanguage();
+  const sm = (key: Parameters<typeof resolveSemanticMessage>[0]['key']) =>
+    resolveSemanticMessage({ key, language, translations: t });
+  const needsOptions = question.question_type === 'single_choice' ||
+                       question.question_type === 'multiple_choice' ||
+                       question.question_type === 'ranking';
+  const optionPreview = question.options.filter((option) => option.trim()).slice(0, 3);
+  const optionSummaryText = optionPreview.length > 0
+    ? optionPreview.join(' / ')
+    : sm('polls.sortable.answer_options_label');
+  const scaleMin = question.scale_config?.min ?? 0;
+  const scaleMax = question.scale_config?.max ?? 10;
+  const previewText = needsOptions
+    ? optionSummaryText
+    : question.question_type === 'text'
+      ? (t.polls?.textResponsePlaceholder ?? 'Your answer...')
+      : question.question_type === 'scale'
+        ? `${scaleMin} to ${scaleMax}`
+        : question.question_type === 'rating'
+          ? (t.polls?.scaleDisplayStars ?? 'Stars')
+          : typeLabel;
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+      <span className="truncate">{previewText}</span>
+      {question.is_required && (
+        <Badge variant="outline">
+          {sm('polls.sortable.required_answer')}
+        </Badge>
+      )}
+      {question.condition && (
+        <Badge variant="outline">
+          {t.polls?.conditionalBadge ?? 'Conditional'}
+        </Badge>
+      )}
+    </div>
+  );
+};
 
 export const SortableQuestion = forwardRef<HTMLDivElement, SortableQuestionProps>(({
   question,
@@ -51,6 +93,12 @@ export const SortableQuestion = forwardRef<HTMLDivElement, SortableQuestionProps
     isDragging,
   } = useSortable({ id });
 
+  const setRefs = useCallback((node: HTMLDivElement | null) => {
+    setNodeRef(node);
+    if (typeof outerRef === 'function') outerRef(node);
+    else if (outerRef) outerRef.current = node;
+  }, [setNodeRef, outerRef]);
+
   const style = {
     transform: CSS.Translate.toString(transform),
     transition,
@@ -71,91 +119,24 @@ export const SortableQuestion = forwardRef<HTMLDivElement, SortableQuestionProps
     { value: 'datetime', label: sm('polls.sortable.type.datetime'), Icon: CalendarClock },
   ];
 
-  const needsOptions = question.question_type === 'single_choice' || 
-                       question.question_type === 'multiple_choice' || 
-                       question.question_type === 'ranking';
-
-  const needsScaleConfig = question.question_type === 'scale';
-
-  // "Other" option is only for single/multiple choice (not ranking)
-  const canHaveOther = question.question_type === 'single_choice' || 
-                       question.question_type === 'multiple_choice';
-
   const typeLabel = questionTypes.find((type) => type.value === question.question_type)?.label ?? question.question_type;
-  const optionPreview = question.options.filter((option) => option.trim()).slice(0, 3);
-  const optionSummaryText = optionPreview.length > 0
-    ? optionPreview.join(' / ')
-    : sm('polls.sortable.answer_options_label');
-  const scaleMin = question.scale_config?.min ?? 0;
-  const scaleMax = question.scale_config?.max ?? 10;
-  const previewText = needsOptions
-    ? optionSummaryText
-    : question.question_type === 'text'
-      ? (t.polls?.textResponsePlaceholder ?? 'Your answer...')
-      : question.question_type === 'scale'
-        ? `${scaleMin} to ${scaleMax}`
-        : question.question_type === 'rating'
-          ? (t.polls?.scaleDisplayStars ?? 'Stars')
-          : typeLabel;
-
-  const handleAddOption = () => {
-    onChange({
-      ...question,
-      options: [...question.options, ''],
-    });
-  };
-
-  const handleRemoveOption = (optionIndex: number) => {
-    onChange({
-      ...question,
-      options: question.options.filter((_, i) => i !== optionIndex),
-    });
-  };
-
-  const handleOptionChange = (optionIndex: number, value: string) => {
-    const newOptions = [...question.options];
-    newOptions[optionIndex] = value;
-    onChange({
-      ...question,
-      options: newOptions,
-    });
-  };
-
-  const handleMoveOption = (fromIndex: number, toIndex: number) => {
-    if (toIndex < 0 || toIndex >= question.options.length) return;
-    const newOptions = [...question.options];
-    const [moved] = newOptions.splice(fromIndex, 1);
-    newOptions.splice(toIndex, 0, moved);
-    onChange({
-      ...question,
-      options: newOptions,
-    });
-  };
 
   const handleTypeChange = (value: PollQuestionType) => {
     const needsOpts = value === 'single_choice' || value === 'multiple_choice' || value === 'ranking';
     const needsScale = value === 'scale';
     const canOther = value === 'single_choice' || value === 'multiple_choice';
-    
-    onChange({ 
-      ...question, 
+
+    onChange({
+      ...question,
       question_type: value,
-      options: needsOpts 
+      options: needsOpts
         ? (question.options.length > 0 ? question.options : ['', ''])
         : [],
-      scale_config: needsScale 
+      scale_config: needsScale
         ? (question.scale_config || { min: 0, max: 10, step: 1, display: 'stars', min_label: '', max_label: '' })
         : null,
       // Reset allow_other if type doesn't support it
       allow_other: canOther ? question.allow_other : false,
-    });
-  };
-
-  const handleScaleConfigChange = (field: keyof ScaleConfig, value: string | number) => {
-    const currentConfig = question.scale_config || { min: 0, max: 10, step: 1, display: 'stars' };
-    onChange({
-      ...question,
-      scale_config: { ...currentConfig, [field]: value },
     });
   };
 
@@ -167,8 +148,8 @@ export const SortableQuestion = forwardRef<HTMLDivElement, SortableQuestionProps
   };
 
   return (
-    <div 
-      ref={setNodeRef} 
+    <div
+      ref={setRefs}
       style={style}
       className={`border rounded-lg p-2 sm:p-4 transition-[transform,border-color,box-shadow] duration-150 ease-out ${
         compact ? 'bg-background/50' : 'bg-card/50'
@@ -186,7 +167,7 @@ export const SortableQuestion = forwardRef<HTMLDivElement, SortableQuestionProps
       }}
     >
       <div className="space-y-2 sm:space-y-3">
-        <div 
+        <div
           className="flex justify-center text-muted-foreground cursor-grab active:cursor-grabbing"
           {...attributes}
           {...listeners}
@@ -251,206 +232,30 @@ export const SortableQuestion = forwardRef<HTMLDivElement, SortableQuestionProps
             </div>
           </div>
 
-          {!isActive && (
-            <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
-              <span className="truncate">{previewText}</span>
-              {question.is_required && (
-                <Badge variant="outline">
+          {isActive ? (
+            <>
+              <PollQuestionFields question={question} onChange={onChange} id={id} sortable />
+              <div className="flex items-center gap-2">
+                <Switch
+                  id={`required-${id}`}
+                  checked={question.is_required}
+                  onCheckedChange={(checked) => onChange({ ...question, is_required: checked })}
+                />
+                <Label htmlFor={`required-${id}`} className="text-sm text-muted-foreground cursor-pointer">
                   {sm('polls.sortable.required_answer')}
-                </Badge>
-              )}
-              {question.condition && (
-                <Badge variant="outline">
-                  {t.polls?.conditionalBadge ?? 'Conditional'}
-                </Badge>
-              )}
-            </div>
-          )}
-
-          {isActive && needsOptions && (
-            <div className="space-y-1.5 sm:space-y-2">
-              <Label className="text-xs text-muted-foreground">
-                {question.question_type === 'ranking' 
-                  ? (sm('polls.sortable.ranking_items_label'))
-                  : (sm('polls.sortable.answer_options_label'))}
-              </Label>
-              {question.options.map((option, optionIndex) => (
-                <div key={optionIndex} className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
-                  <div className="flex items-center gap-2 sm:flex-1">
-                    <div className="w-5 h-5 rounded-full border border-primary/30 flex items-center justify-center text-xs text-muted-foreground">
-                      {String.fromCharCode(65 + optionIndex)}
-                    </div>
-                    <Input
-                      value={option}
-                      onChange={(e) => handleOptionChange(optionIndex, e.target.value)}
-                      placeholder={`${sm('polls.sortable.option_prefix')} ${optionIndex + 1} *`}
-                      className={`flex-1 min-w-0 bg-background ${!option.trim() ? 'border-destructive/50' : ''}`}
-                    />
-                  </div>
-                  <div className="flex items-center gap-1 justify-end">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => handleMoveOption(optionIndex, optionIndex - 1)}
-                      disabled={optionIndex === 0}
-                      className="h-8 w-8 text-muted-foreground hover:text-primary"
-                    >
-                      <ArrowUp className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => handleMoveOption(optionIndex, optionIndex + 1)}
-                      disabled={optionIndex === question.options.length - 1}
-                      className="h-8 w-8 text-muted-foreground hover:text-primary"
-                    >
-                      <ArrowDown className="h-4 w-4" />
-                    </Button>
-                    {question.options.length > 2 && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleRemoveOption(optionIndex)}
-                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                      >
-                        <X className="h-4 w-4" />
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              ))}
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={handleAddOption}
-                className="text-primary"
-              >
-                <Plus className="h-4 w-4 mr-1" />
-                {sm('polls.sortable.add_option')}
-              </Button>
-
-              {/* Allow Other option toggle */}
-              {canHaveOther && (
-                <div className="flex items-center gap-2 pt-2 border-t border-border/50 mt-2">
-                  <Switch
-                    id={`allow-other-${id}`}
-                    checked={question.allow_other ?? false}
-                    onCheckedChange={(checked) => onChange({ ...question, allow_other: checked })}
-                  />
-                  <Label htmlFor={`allow-other-${id}`} className="text-sm text-muted-foreground cursor-pointer">
-                    {t.polls?.allowOther}
-                  </Label>
-                </div>
-              )}
-            </div>
-          )}
-
-          {isActive && needsScaleConfig && (
-            <div className="space-y-2 sm:space-y-3">
-              <Label className="text-xs text-muted-foreground">
-                {sm('polls.sortable.scale_settings')}
-              </Label>
-              <div className="space-y-1">
-                <Label className="text-xs">{t.polls?.scaleDisplay}</Label>
-                <Select
-                  value={question.scale_config?.display ?? 'stars'}
-                  onValueChange={(value) => handleScaleConfigChange('display', value)}
-                >
-                  <SelectTrigger className="bg-background">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="stars">{t.polls?.scaleDisplayStars}</SelectItem>
-                    <SelectItem value="slider">{t.polls?.scaleDisplaySlider}</SelectItem>
-                  </SelectContent>
-                </Select>
+                </Label>
               </div>
-              <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-                <div className="space-y-1">
-                  <Label className="text-xs">{sm('polls.sortable.min_value_label')}</Label>
-                  <Input
-                    type="number"
-                    step="0.1"
-                    value={question.scale_config?.min ?? 0}
-                    onChange={(e) => {
-                      const parsed = Number.parseFloat(e.target.value);
-                      handleScaleConfigChange('min', Number.isFinite(parsed) ? parsed : 0);
-                    }}
-                    className="bg-background"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">{sm('polls.sortable.max_value_label')}</Label>
-                  <Input
-                    type="number"
-                    step="0.1"
-                    value={question.scale_config?.max ?? 10}
-                    onChange={(e) => {
-                      const parsed = Number.parseFloat(e.target.value);
-                      handleScaleConfigChange('max', Number.isFinite(parsed) ? parsed : 10);
-                    }}
-                    className="bg-background"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">{sm('polls.sortable.step_label')}</Label>
-                  <Input
-                    type="number"
-                    step="0.1"
-                    value={question.scale_config?.step ?? 1}
-                    onChange={(e) => {
-                      const parsed = Number.parseFloat(e.target.value);
-                      handleScaleConfigChange('step', Number.isFinite(parsed) ? parsed : 1);
-                    }}
-                    className="bg-background"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
-                <div className="space-y-1">
-                  <Label className="text-xs">{sm('polls.sortable.min_label_field')}</Label>
-                  <Input
-                    value={question.scale_config?.min_label || ''}
-                    onChange={(e) => handleScaleConfigChange('min_label', e.target.value)}
-                    placeholder={sm('polls.sortable.min_label_placeholder')}
-                    className="bg-background"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">{sm('polls.sortable.max_label_field')}</Label>
-                  <Input
-                    value={question.scale_config?.max_label || ''}
-                    onChange={(e) => handleScaleConfigChange('max_label', e.target.value)}
-                    placeholder={sm('polls.sortable.max_label_placeholder')}
-                    className="bg-background"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
 
-          {isActive && (
-            <div className="flex items-center gap-2">
-              <Switch
-                id={`required-${id}`}
-                checked={question.is_required}
-                onCheckedChange={(checked) => onChange({ ...question, is_required: checked })}
-              />
-              <Label htmlFor={`required-${id}`} className="text-sm text-muted-foreground cursor-pointer">
-                {sm('polls.sortable.required_answer')}
-              </Label>
-            </div>
-          )}
-
-          {/* Conditional question editor */}
-          {isActive && previousQuestions.length > 0 && (
-            <QuestionConditionEditor
-              condition={question.condition}
-              onChange={handleConditionChange}
-              previousQuestions={previousQuestions}
-            />
+              {previousQuestions.length > 0 && (
+                <QuestionConditionEditor
+                  condition={question.condition}
+                  onChange={handleConditionChange}
+                  previousQuestions={previousQuestions}
+                />
+              )}
+            </>
+          ) : (
+            <QuestionPreview question={question} typeLabel={typeLabel} />
           )}
         </div>
       </div>

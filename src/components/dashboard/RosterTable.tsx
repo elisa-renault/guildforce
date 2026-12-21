@@ -1,30 +1,32 @@
+import { HelpCircle, XCircle, X, Pencil, Save, Shield, Heart, Sword, Swords, Crosshair, MessageSquare, Plus, Trash2, ArrowUpDown, ArrowUp, ArrowDown, Lock, Unlock, MoreVertical, Loader2, UserPlus, History, UserCheck, UserMinus, UserX, CheckCircle2, Armchair, Clock } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Badge } from '@/components/ui/badge';
-import { GuildMainSelector, type GuildMainCandidate } from '@/components/guild/GuildMainSelector';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { GlowCard } from '@/components/GlowCard';
-import { CosmicButton } from '@/components/CosmicButton';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { DataListSkeleton } from '@/components/ui/data-list-skeleton';
-import { HelpCircle, XCircle, X, Pencil, Save, Shield, Heart, Sword, Swords, Crosshair, MessageSquare, Plus, Trash2, ArrowUpDown, ArrowUp, ArrowDown, Lock, Unlock, MoreVertical, Loader2, UserPlus, History, UserCheck, UserMinus, UserX, CheckCircle2, Armchair, Clock } from 'lucide-react';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { getClassById, getLocalizedClassName, getLocalizedSpecName, getSpecById } from '@/data/wowClasses';
-import { MemberWish, RosterSelectionStatus, WishData, WishChoice, ValidationStatus } from '@/types/guild';
+
 import { InlineWishEditor } from './InlineWishEditor';
-import { WishValidationBadge } from './WishValidationBadge';
-import { CommitmentToggle, CommitmentStatus } from '@/components/CommitmentToggle';
 import { MobileRosterCard } from './MobileRosterCard';
 import { RosterDecisionToggle } from './RosterDecisionToggle';
-import { useIsMobile } from '@/hooks/use-mobile';
-import { cn } from '@/lib/utils';
-import { commitmentBadgeClass } from '@/lib/design-tokens';
+import { WishValidationBadge } from './WishValidationBadge';
+
+import { CommitmentToggle, CommitmentStatus } from '@/components/CommitmentToggle';
+import { CosmicButton } from '@/components/CosmicButton';
+import { GlowCard } from '@/components/GlowCard';
+import { GuildMainSelector, type GuildMainCandidate } from '@/components/guild/GuildMainSelector';
+import { Badge } from '@/components/ui/badge';
+import { DataListSkeleton } from '@/components/ui/data-list-skeleton';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { getClassById, getLocalizedClassName, getLocalizedSpecName, getSpecById } from '@/data/wowClasses';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { commitmentBadgeClass } from '@/lib/design-tokens';
+import { cn } from '@/lib/utils';
+import { MemberWish, RosterSelectionStatus, WishData, WishChoice, ValidationStatus } from '@/types/guild';
 
 type SortColumn = 'player' | 'status' | 'rosterDecision' | 'wish1' | 'wish2' | 'wish3' | 'wishesCount';
 type SortDirection = 'asc' | 'desc';
@@ -144,7 +146,7 @@ export const RosterTable = ({
   const isColumnVisible = (column: RosterTableColumnId) => visibleColumns.includes(column);
   const visibleDataColumnCount = visibleColumns.length;
   const leadingColSpan = 1 + Number(isColumnVisible('status')) + Number(isColumnVisible('rosterDecision')) + Number(isColumnVisible('wishesCount'));
-  const tableMinWidth = 160
+  const getTableMinWidth = () => 160
     + (isColumnVisible('status') ? 118 : 0)
     + (isColumnVisible('rosterDecision') ? 160 : 0)
     + (isColumnVisible('wishesCount') ? 82 : 0)
@@ -152,6 +154,7 @@ export const RosterTable = ({
     + (isColumnVisible('wish2') ? 210 : 0)
     + (isColumnVisible('wish3') ? 210 : 0)
     + actionColumnWidth;
+  const tableMinWidth = getTableMinWidth();
   const { t, language } = useLanguage();
   const navigate = useNavigate();
   const { regionSlug, serverSlug, guildSlug } = useParams();
@@ -217,16 +220,15 @@ export const RosterTable = ({
     }
   };
 
-  // Helper to get class name for sorting
-  const getWishClassName = (wishes: WishChoice[], choiceIndex: number): string => {
-    const wish = wishes.find(w => w.choice_index === choiceIndex);
-    if (!wish) return '';
-    const cls = getClassById(wish.class_id);
-    return cls ? getLocalizedClassName(cls.id, language).toLowerCase() : '';
-  };
-
   // Sort members
   const sortedMembers = useMemo(() => {
+    // Helper to get class name for sorting
+    const getWishClassName = (wishes: WishChoice[], choiceIndex: number): string => {
+      const wish = wishes.find(w => w.choice_index === choiceIndex);
+      if (!wish) return '';
+      const cls = getClassById(wish.class_id);
+      return cls ? getLocalizedClassName(cls.id, language).toLowerCase() : '';
+    };
     if (!sortColumn) return members;
 
     // Status priority: confirmed (0) > potential/undecided (1) > withdrawn (2)
@@ -236,7 +238,7 @@ export const RosterTable = ({
 
     return [...members].sort((a, b) => {
       let comparison = 0;
-      
+
       switch (sortColumn) {
         case 'player':
           comparison = a.username.toLowerCase().localeCompare(b.username.toLowerCase());
@@ -367,7 +369,7 @@ export const RosterTable = ({
 
   const renderWishCell = (memberId: string, wishes: WishChoice[], choiceIndex: number, isExternal = false) => {
     const wish = wishes.find(w => w.choice_index === choiceIndex);
-    
+
     // Empty state matching editor structure
     if (!wish) {
       return (
@@ -409,16 +411,16 @@ export const RosterTable = ({
       <div className="flex min-w-0 flex-col gap-1">
         {/* Class with validation badge */}
         <div className="flex min-w-0 items-center gap-1">
-          <div 
+          <div
             className="h-7 min-w-0 flex-1 rounded-md flex items-center px-1.5 text-xs font-medium"
-            style={{ 
+            style={{
               backgroundColor: `hsl(var(--class-${cls.id}) / 0.2)`,
               color: `hsl(var(--class-${cls.id}))`
             }}
           >
             <span className="truncate">{getLocalizedClassName(cls.id, language)}</span>
           </div>
-          
+
           {/* Validation badge */}
           <WishValidationBadge
             status={validationStatus}
@@ -430,14 +432,14 @@ export const RosterTable = ({
             compact
           />
         </div>
-        
+
         {/* Spec row - display all selected specs */}
         <div className="min-h-5 w-full flex items-center gap-x-1 gap-y-0.5 text-[10px] flex-wrap overflow-hidden">
           {specs.length > 0 ? (
             specs.map((spec) => {
               const config = roleConfig[spec.role];
               // Use dynamic icon for DPS based on range
-              const Icon = spec.role === 'dps' 
+              const Icon = spec.role === 'dps'
                 ? (spec.range === 'ranged' ? Crosshair : Swords)
                 : config?.icon;
               return (
@@ -450,7 +452,7 @@ export const RosterTable = ({
           ) : (
             <span className="text-muted-foreground/50">—</span>
           )}
-          
+
           {/* Comment icon with tooltip */}
           {wish.comment && (
             <TooltipProvider delayDuration={200}>
@@ -472,15 +474,15 @@ export const RosterTable = ({
   const renderEditWishCell = (wishIndex: number, canRemove: boolean) => {
     const wish = editWishes[wishIndex];
     if (!wish) return null;
-    
+
     // Get all used class IDs except the current wish's class
     const usedClassIds = editWishes
       .filter((_, i) => i !== wishIndex)
       .map(w => w.classId)
       .filter(Boolean);
-    
+
     const hasContent = wish.classId || wish.specIds.length > 0 || wish.comment;
-    
+
     return (
       <div className="flex items-start gap-1">
         <div className="flex-1">
@@ -548,7 +550,7 @@ export const RosterTable = ({
     );
   };
 
-  if (loading) {
+  const renderLoadingTable = () => {
     if (!isMobile) {
       return (
         <GlowCard surface="section" className="overflow-hidden !p-1 md:!p-2">
@@ -643,7 +645,8 @@ export const RosterTable = ({
         />
       </GlowCard>
     );
-  }
+  };
+  if (loading) return renderLoadingTable();
 
   if (members.length === 0) {
     return (
@@ -712,40 +715,43 @@ export const RosterTable = ({
     );
   }
   // Desktop view - table layout
+  const renderTableHeader = () => (
+    <TableHeader>
+      <TableRow className="border-border/30 hover:bg-transparent">
+        <SortableHeader column="player" className="w-[160px]">{rosterTableLabels.player}</SortableHeader>
+        {isColumnVisible('status') && (
+          <SortableHeader column="status" className="w-[118px]" tooltip={rosterTableLabels.statusTooltip}>
+            {rosterTableLabels.status}
+          </SortableHeader>
+        )}
+        {isColumnVisible('rosterDecision') && (
+          <SortableHeader column="rosterDecision" className="w-[160px]" tooltip={rosterTableLabels.decisionTooltip}>
+            {rosterTableLabels.decision}
+          </SortableHeader>
+        )}
+        {isColumnVisible('wishesCount') && (
+          <SortableHeader column="wishesCount" className="w-[82px]" tooltip={rosterTableLabels.totalTooltip}>
+            <span className="hidden md:inline">{rosterTableLabels.total}</span><span className="md:hidden">#</span>
+          </SortableHeader>
+        )}
+        {isColumnVisible('wish1') && (
+          <SortableHeader column="wish1" className={wishColumnClassName}><span className="hidden md:inline">{rosterTableLabels.choice1}</span><span className="md:hidden">#1</span></SortableHeader>
+        )}
+        {isColumnVisible('wish2') && (
+          <SortableHeader column="wish2" className={wishColumnClassName}><span className="hidden md:inline">{rosterTableLabels.choice2}</span><span className="md:hidden">#2</span></SortableHeader>
+        )}
+        {isColumnVisible('wish3') && (
+          <SortableHeader column="wish3" className={wishColumnClassName}><span className="hidden md:inline">{rosterTableLabels.choice3}</span><span className="md:hidden">#3</span></SortableHeader>
+        )}
+        <TableHead className={cn(actionColumnClassName, 'px-1 py-1 text-xs text-muted-foreground')}></TableHead>
+      </TableRow>
+    </TableHeader>
+  );
   return (
     <GlowCard surface="section" className="overflow-hidden !p-1 md:!p-2">
       <div className="overflow-x-auto">
         <Table className="table-fixed" style={{ minWidth: `${tableMinWidth}px` }}>
-          <TableHeader>
-            <TableRow className="border-border/30 hover:bg-transparent">
-              <SortableHeader column="player" className="w-[160px]">{rosterTableLabels.player}</SortableHeader>
-              {isColumnVisible('status') && (
-                <SortableHeader column="status" className="w-[118px]" tooltip={rosterTableLabels.statusTooltip}>
-                  {rosterTableLabels.status}
-                </SortableHeader>
-              )}
-              {isColumnVisible('rosterDecision') && (
-                <SortableHeader column="rosterDecision" className="w-[160px]" tooltip={rosterTableLabels.decisionTooltip}>
-                  {rosterTableLabels.decision}
-                </SortableHeader>
-              )}
-              {isColumnVisible('wishesCount') && (
-                <SortableHeader column="wishesCount" className="w-[82px]" tooltip={rosterTableLabels.totalTooltip}>
-                  <span className="hidden md:inline">{rosterTableLabels.total}</span><span className="md:hidden">#</span>
-                </SortableHeader>
-              )}
-              {isColumnVisible('wish1') && (
-                <SortableHeader column="wish1" className={wishColumnClassName}><span className="hidden md:inline">{rosterTableLabels.choice1}</span><span className="md:hidden">#1</span></SortableHeader>
-              )}
-              {isColumnVisible('wish2') && (
-                <SortableHeader column="wish2" className={wishColumnClassName}><span className="hidden md:inline">{rosterTableLabels.choice2}</span><span className="md:hidden">#2</span></SortableHeader>
-              )}
-              {isColumnVisible('wish3') && (
-                <SortableHeader column="wish3" className={wishColumnClassName}><span className="hidden md:inline">{rosterTableLabels.choice3}</span><span className="md:hidden">#3</span></SortableHeader>
-              )}
-              <TableHead className={cn(actionColumnClassName, 'px-1 py-1 text-xs text-muted-foreground')}></TableHead>
-            </TableRow>
-          </TableHeader>
+          {renderTableHeader()}
           <TableBody>
             {sortedMembers.map((member) => {
               const isOwnRow = member.id === currentUserId;
@@ -758,7 +764,7 @@ export const RosterTable = ({
                   ? t.wishes.lockedMemberDesc
                   : '';
 
-              const rowActions = isEditing ? [] : [
+              const getRowActions = () => isEditing ? [] : [
                 ...(canManageWishes && onViewHistory && member.seasonMemberId ? [{
                   key: 'history',
                   label: t.wishes.memberDetail.history,
@@ -794,6 +800,7 @@ export const RosterTable = ({
                   disabled: false,
                 }] : []),
               ];
+              const rowActions = getRowActions();
               const playerSubtitle = formatCharacterRealmSubtitle(member);
               const canEditGuildMain = !member.isExternal && (isOwnRow || canManageMembers);
 
@@ -810,10 +817,247 @@ export const RosterTable = ({
                   navigate(`/guild/${regionSlug}/${serverSlug}/${guildSlug}/member/${member.id}${qp}${seasonParam}`);
                 }
               };
-              
+
+              const renderPlayerCell = () => (
+                <TableCell className="px-1.5 py-1 text-sm font-medium text-foreground">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="min-w-0 truncate">{member.username}</span>
+                      {isEditing && canEditGuildMain && (
+                        <GuildMainSelector
+                          guildId={guildId}
+                          memberId={member.id}
+                          canEdit={canEditGuildMain}
+                          compact
+                          deferredSelectionKey={editGuildMainKey}
+                          onDeferredSelect={onEditGuildMainChange}
+                          onChanged={onGuildMainChanged}
+                        />
+                      )}
+                      {member.isExternal && (
+                        <TooltipProvider delayDuration={200}>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className="inline-flex items-center justify-center h-5 w-5 rounded-full border border-primary/40 text-primary bg-primary/10">
+                                <UserPlus className="h-3 w-3" />
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent side="top" className="text-xs max-w-[240px]">
+                              {manualEntryHelp}
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      )}
+                    </div>
+                    {playerSubtitle && (
+                      <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+                        <span className="truncate text-foreground/80">{playerSubtitle}</span>
+                      </div>
+                    )}
+                  </div>
+                </TableCell>
+              );
+              const renderStatusCell = () => (
+                <TableCell className={cellPaddingClassName}>
+                  {isEditing ? (
+                    <CommitmentToggle
+                      status={editStatus}
+                      onChange={onEditStatusChange}
+                      compact
+                      asBadge
+                      disabled={isEditingLocked}
+                    />
+                  ) : (
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "px-2.5 py-0.5 text-[10px] md:text-xs whitespace-nowrap",
+                        member.status === 'confirmed'
+                          ? commitmentBadgeClass('confirmed')
+                          : member.status === 'withdrawn'
+                          ? commitmentBadgeClass('withdrawn')
+                          : commitmentBadgeClass('undecided')
+                      )}
+                    >
+                      {member.status === 'confirmed' ? (
+                        <><UserCheck className="h-3 w-3" strokeWidth={1.5} /><span className="hidden md:inline ml-1">{t.wishes.commitment.confirmed}</span></>
+                      ) : member.status === 'withdrawn' ? (
+                        <><UserX className="h-3 w-3" strokeWidth={1.5} /><span className="hidden md:inline ml-1">{t.wishes.commitment.withdrawn}</span></>
+                      ) : (
+                        <><UserMinus className="h-3 w-3" strokeWidth={1.5} /><span className="hidden md:inline ml-1">{t.wishes.commitment.undecided}</span></>
+                      )}
+                    </Badge>
+                  )}
+                </TableCell>
+              );
+              const renderDecisionCell = () => (
+                <TableCell className={cellPaddingClassName}>
+                  {isEditing && canManageWishes ? (
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <RosterDecisionToggle
+                        value={editSelectionStatus}
+                        onChange={onEditSelectionStatusChange}
+                        disabled={isEditingLocked}
+                        compact
+                        className="w-full"
+                      />
+                    </div>
+                  ) : canManageWishes && onSelectionStatusChange ? (
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <RosterDecisionToggle
+                        value={member.selectionStatus || 'undecided'}
+                        onChange={(value) => onSelectionStatusChange(member.id, value)}
+                        disabled={updatingSelectionMemberId === member.id}
+                        compact
+                        className="w-full"
+                      />
+                    </div>
+                  ) : (
+                    (() => {
+                      const decisionBadge = getRosterDecisionBadge(member.selectionStatus);
+                      const DecisionIcon = decisionBadge.icon;
+                      return (
+                        <Badge
+                          variant="outline"
+                          className={cn('px-2.5 py-0.5 text-[10px] md:text-xs whitespace-nowrap', decisionBadge.className)}
+                        >
+                          <DecisionIcon className="h-3 w-3" strokeWidth={1.5} />
+                          <span className="hidden md:inline ml-1">{decisionBadge.label}</span>
+                        </Badge>
+                      );
+                    })()
+                  )}
+                </TableCell>
+              );
+              const renderActionCell = () => (
+                <TableCell className={cn(actionColumnClassName, 'px-1 py-1')}>
+                  <div className="flex items-center justify-end gap-1">
+                    {effectiveLocked && (
+                      <TooltipProvider delayDuration={200}>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="inline-flex h-7 w-7 items-center justify-center text-warning">
+                              <Lock className="h-3.5 w-3.5" />
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent side="left" className="text-xs max-w-[220px]">
+                            {lockTooltip}
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    )}
+                    {isEditing && (
+                      <>
+                        <TooltipProvider delayDuration={200}>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <CosmicButton
+                                size="sm"
+                                variant="default"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSaveEditing();
+                                }}
+                                loading={saving}
+                                disabled={saving}
+                                aria-label={t.common.save}
+                                icon={saving ? undefined : <Save className="h-4 w-4" strokeWidth={1.5} />}
+                                className="!h-9 !max-h-9 !min-h-9 !w-9 !min-w-9 !max-w-9 !p-0"
+                              />
+                            </TooltipTrigger>
+                            <TooltipContent side="left">{t.common.save}</TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                        <TooltipProvider delayDuration={200}>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <CosmicButton
+                                size="sm"
+                                variant="outline"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onCancelEditing();
+                                }}
+                                disabled={saving}
+                                aria-label={t.common.cancel}
+                                icon={<X className="h-4 w-4" strokeWidth={1.5} />}
+                                className="!h-9 !max-h-9 !min-h-9 !w-9 !min-w-9 !max-w-9 !p-0"
+                              />
+                            </TooltipTrigger>
+                            <TooltipContent side="left">{t.common.cancel}</TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      </>
+                    )}
+                    {!isEditing && rowActions.length <= 1 && rowActions.map((action) => (
+                      <TooltipProvider key={action.key} delayDuration={200}>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <CosmicButton
+                              size="sm"
+                              variant={action.key === 'edit' && isEditing ? "default" : "outline"}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                action.onClick();
+                              }}
+                              loading={action.loading}
+                              disabled={action.disabled}
+                              icon={
+                                action.loading
+                                  ? undefined
+                                  : <action.icon className={action.key === 'edit' ? "h-4 w-4" : "h-3.5 w-3.5"} strokeWidth={1.5} />
+                              }
+                              className="!h-9 !max-h-9 !min-h-9 !w-9 !min-w-9 !max-w-9 !p-0"
+                            />
+                          </TooltipTrigger>
+                          <TooltipContent side="left">
+                            {action.label}
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    ))}
+                    {!isEditing && rowActions.length > 1 && (
+                      <DropdownMenu modal={false}>
+                        <DropdownMenuTrigger asChild>
+                          <CosmicButton
+                            size="sm"
+                            variant="outline"
+                            onClick={(e) => e.stopPropagation()}
+                            className="!h-9 !max-h-9 !min-h-9 !w-9 !min-w-9 !max-w-9 !p-0 flex-none"
+                            aria-label={t.common.actions}
+                            icon={<MoreVertical className="h-4 w-4" strokeWidth={1.5} />}
+                          />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="bg-card border-border">
+                          {rowActions.map((action) => (
+                            <DropdownMenuItem
+                              key={action.key}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (!action.disabled && !action.loading) {
+                                  action.onClick();
+                                }
+                              }}
+                              disabled={action.disabled || action.loading}
+                              className="cursor-pointer"
+                            >
+                              {action.loading ? (
+                                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                              ) : (
+                                <action.icon className="h-4 w-4 mr-2" />
+                              )}
+                              {action.label}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </div>
+                </TableCell>
+              );
               return (
                 <Fragment key={member.id}>
-                  <TableRow 
+                  <TableRow
                     className={cn(
                       "border-border/20",
                       isOwnRow ? "bg-primary/[0.02]" : "",
@@ -822,268 +1066,33 @@ export const RosterTable = ({
                     )}
                     onClick={handleRowClick}
                   >
-                    <TableCell className="px-1.5 py-1 text-sm font-medium text-foreground">
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <span className="min-w-0 truncate">{member.username}</span>
-                          {isEditing && canEditGuildMain && (
-                            <GuildMainSelector
-                              guildId={guildId}
-                              memberId={member.id}
-                              canEdit={canEditGuildMain}
-                              compact
-                              deferredSelectionKey={editGuildMainKey}
-                              onDeferredSelect={onEditGuildMainChange}
-                              onChanged={onGuildMainChanged}
-                            />
-                          )}
-                          {member.isExternal && (
-                            <TooltipProvider delayDuration={200}>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <span className="inline-flex items-center justify-center h-5 w-5 rounded-full border border-primary/40 text-primary bg-primary/10">
-                                    <UserPlus className="h-3 w-3" />
-                                  </span>
-                                </TooltipTrigger>
-                                <TooltipContent side="top" className="text-xs max-w-[240px]">
-                                  {manualEntryHelp}
-                                </TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
-                          )}
-                        </div>
-                        {playerSubtitle && (
-                          <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
-                            <span className="truncate text-foreground/80">{playerSubtitle}</span>
-                          </div>
-                        )}
-                      </div>
-                    </TableCell>
-                    {isColumnVisible('status') && (
-                    <TableCell className={cellPaddingClassName}>
-                      {isEditing ? (
-                        <CommitmentToggle 
-                          status={editStatus} 
-                          onChange={onEditStatusChange}
-                          compact
-                          asBadge
-                          disabled={isEditingLocked}
-                        />
-                      ) : (
-                        <Badge 
-                          variant="outline"
-                          className={cn(
-                            "px-2.5 py-0.5 text-[10px] md:text-xs whitespace-nowrap",
-                            member.status === 'confirmed' 
-                              ? commitmentBadgeClass('confirmed')
-                              : member.status === 'withdrawn'
-                              ? commitmentBadgeClass('withdrawn')
-                              : commitmentBadgeClass('undecided')
-                          )}
-                        >
-                          {member.status === 'confirmed' ? (
-                            <><UserCheck className="h-3 w-3" strokeWidth={1.5} /><span className="hidden md:inline ml-1">{t.wishes.commitment.confirmed}</span></>
-                          ) : member.status === 'withdrawn' ? (
-                            <><UserX className="h-3 w-3" strokeWidth={1.5} /><span className="hidden md:inline ml-1">{t.wishes.commitment.withdrawn}</span></>
-                          ) : (
-                            <><UserMinus className="h-3 w-3" strokeWidth={1.5} /><span className="hidden md:inline ml-1">{t.wishes.commitment.undecided}</span></>
-                          )}
-                        </Badge>
-                      )}
-                    </TableCell>
-                    )}
-                    {isColumnVisible('rosterDecision') && (
-                    <TableCell className={cellPaddingClassName}>
-                      {isEditing && canManageWishes ? (
-                        <div onClick={(e) => e.stopPropagation()}>
-                          <RosterDecisionToggle
-                            value={editSelectionStatus}
-                            onChange={onEditSelectionStatusChange}
-                            disabled={isEditingLocked}
-                            compact
-                            className="w-full"
-                          />
-                        </div>
-                      ) : canManageWishes && onSelectionStatusChange ? (
-                        <div onClick={(e) => e.stopPropagation()}>
-                          <RosterDecisionToggle
-                            value={member.selectionStatus || 'undecided'}
-                            onChange={(value) => onSelectionStatusChange(member.id, value)}
-                            disabled={updatingSelectionMemberId === member.id}
-                            compact
-                            className="w-full"
-                          />
-                        </div>
-                      ) : (
-                        (() => {
-                          const decisionBadge = getRosterDecisionBadge(member.selectionStatus);
-                          const DecisionIcon = decisionBadge.icon;
-                          return (
-                            <Badge
-                              variant="outline"
-                              className={cn('px-2.5 py-0.5 text-[10px] md:text-xs whitespace-nowrap', decisionBadge.className)}
-                            >
-                              <DecisionIcon className="h-3 w-3" strokeWidth={1.5} />
-                              <span className="hidden md:inline ml-1">{decisionBadge.label}</span>
-                            </Badge>
-                          );
-                        })()
-                      )}
-                    </TableCell>
-                    )}
+                    {renderPlayerCell()}
+                    {isColumnVisible('status') && renderStatusCell()}
+                    {isColumnVisible('rosterDecision') && renderDecisionCell()}
                     {isColumnVisible('wishesCount') && (
                     <TableCell className="px-1 py-1 text-center">
                       <span className="text-sm text-muted-foreground">{member.wishes.filter(w => w.class_id).length}</span>
                     </TableCell>
                     )}
-                    {isColumnVisible('wish1') && (
-                    <TableCell className={cn(cellPaddingClassName, wishColumnClassName)}>
-                      {isEditing ? renderEditWishCell(0, editWishes.length > 1) : renderWishCell(member.id, member.wishes, 1, !!member.isExternal)}
-                    </TableCell>
-                    )}
-                    {isColumnVisible('wish2') && (
-                    <TableCell className={cn(cellPaddingClassName, wishColumnClassName)}>
-                      {isEditing ? renderEditWishCell(1, editWishes.length > 1) : renderWishCell(member.id, member.wishes, 2, !!member.isExternal)}
-                    </TableCell>
-                    )}
-                    {isColumnVisible('wish3') && (
-                    <TableCell className={cn(cellPaddingClassName, wishColumnClassName)}>
-                      {isEditing ? renderEditWishCell(2, editWishes.length > 1) : renderWishCell(member.id, member.wishes, 3, !!member.isExternal)}
-                    </TableCell>
-                    )}
-                    <TableCell className={cn(actionColumnClassName, 'px-1 py-1')}>
-                      <div className="flex items-center justify-end gap-1">
-                        {effectiveLocked && (
-                          <TooltipProvider delayDuration={200}>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <span className="inline-flex h-7 w-7 items-center justify-center text-warning">
-                                  <Lock className="h-3.5 w-3.5" />
-                                </span>
-                              </TooltipTrigger>
-                              <TooltipContent side="left" className="text-xs max-w-[220px]">
-                                {lockTooltip}
-                              </TooltipContent>
-                            </Tooltip>
-                          </TooltipProvider>
-                        )}
-                        {isEditing && (
-                          <>
-                            <TooltipProvider delayDuration={200}>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <CosmicButton
-                                    size="sm"
-                                    variant="default"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onSaveEditing();
-                                    }}
-                                    loading={saving}
-                                    disabled={saving}
-                                    aria-label={t.common.save}
-                                    icon={saving ? undefined : <Save className="h-4 w-4" strokeWidth={1.5} />}
-                                    className="!h-9 !max-h-9 !min-h-9 !w-9 !min-w-9 !max-w-9 !p-0"
-                                  />
-                                </TooltipTrigger>
-                                <TooltipContent side="left">{t.common.save}</TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
-                            <TooltipProvider delayDuration={200}>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <CosmicButton
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onCancelEditing();
-                                    }}
-                                    disabled={saving}
-                                    aria-label={t.common.cancel}
-                                    icon={<X className="h-4 w-4" strokeWidth={1.5} />}
-                                    className="!h-9 !max-h-9 !min-h-9 !w-9 !min-w-9 !max-w-9 !p-0"
-                                  />
-                                </TooltipTrigger>
-                                <TooltipContent side="left">{t.common.cancel}</TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
-                          </>
-                        )}
-                        {!isEditing && rowActions.length <= 1 && rowActions.map((action) => (
-                          <TooltipProvider key={action.key} delayDuration={200}>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <CosmicButton
-                                  size="sm"
-                                  variant={action.key === 'edit' && isEditing ? "default" : "outline"}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    action.onClick();
-                                  }}
-                                  loading={action.loading}
-                                  disabled={action.disabled}
-                                  icon={
-                                    action.loading
-                                      ? undefined
-                                      : <action.icon className={action.key === 'edit' ? "h-4 w-4" : "h-3.5 w-3.5"} strokeWidth={1.5} />
-                                  }
-                                  className="!h-9 !max-h-9 !min-h-9 !w-9 !min-w-9 !max-w-9 !p-0"
-                                />
-                              </TooltipTrigger>
-                              <TooltipContent side="left">
-                                {action.label}
-                              </TooltipContent>
-                            </Tooltip>
-                          </TooltipProvider>
-                        ))}
-                        {!isEditing && rowActions.length > 1 && (
-                          <DropdownMenu modal={false}>
-                            <DropdownMenuTrigger asChild>
-                              <CosmicButton
-                                size="sm"
-                                variant="outline"
-                                onClick={(e) => e.stopPropagation()}
-                                className="!h-9 !max-h-9 !min-h-9 !w-9 !min-w-9 !max-w-9 !p-0 flex-none"
-                                aria-label={t.common.actions}
-                                icon={<MoreVertical className="h-4 w-4" strokeWidth={1.5} />}
-                              />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="bg-card border-border">
-                              {rowActions.map((action) => (
-                                <DropdownMenuItem
-                                  key={action.key}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (!action.disabled && !action.loading) {
-                                      action.onClick();
-                                    }
-                                  }}
-                                  disabled={action.disabled || action.loading}
-                                  className="cursor-pointer"
-                                >
-                                  {action.loading ? (
-                                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                                  ) : (
-                                    <action.icon className="h-4 w-4 mr-2" />
-                                  )}
-                                  {action.label}
-                                </DropdownMenuItem>
-                              ))}
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        )}
-                      </div>
-                    </TableCell>
+                    {(['wish1', 'wish2', 'wish3'] as const).map((column, index) => (
+                      isColumnVisible(column) && (
+                        <TableCell key={column} className={cn(cellPaddingClassName, wishColumnClassName)}>
+                          {isEditing
+                            ? renderEditWishCell(index, editWishes.length > 1)
+                            : renderWishCell(member.id, member.wishes, index + 1, !!member.isExternal)}
+                        </TableCell>
+                      )
+                    ))}
+                    {renderActionCell()}
                   </TableRow>
-                  
+
                   {/* Additional wishes rows when editing - dynamic generation for up to 13 wishes */}
                   {isEditing && editWishes.length > 3 && (
                     <>
                       {Array.from({ length: Math.ceil((editWishes.length - 3) / 3) }).map((_, rowIdx) => {
                         const startIdx = 3 + rowIdx * 3;
                         const rowWishes = editWishes.slice(startIdx, startIdx + 3);
-                        
+
                         return (
                           <TableRow key={`extra-${rowIdx}`} className="border-border/10 bg-primary/[0.03]">
                             <TableCell colSpan={leadingColSpan} className="px-1.5 py-1">
@@ -1104,7 +1113,7 @@ export const RosterTable = ({
                       })}
                     </>
                   )}
-                  
+
                   {/* Add wish button row when editing */}
                   {isEditing && editWishes.length < maxWishes && (
                     <TableRow className="border-border/10 bg-primary/[0.02]">

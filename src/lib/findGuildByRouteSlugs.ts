@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+
 import { toSlug } from '@/lib/guildSlug';
 
 type GuildRow = {

@@ -1,7 +1,6 @@
 import { Beer, Cookie, Globe } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
-import { openCookiePreferences } from './CookieBanner';
 import { DiscordIcon } from './DiscordIcon';
 import { LanguageDisplayLabel } from './LanguageDisplayLabel';
 import { TipeeeIcon } from './TipeeeIcon';
@@ -16,6 +15,7 @@ import {
 import { useLanguage } from '@/contexts/LanguageContext';
 import { getLanguageDisplayLabel, LANGUAGE_OPTIONS, isSupportedLanguage } from '@/i18n/config';
 import { resolveSemanticMessage } from '@/i18n/semantic';
+import { openCookiePreferences } from '@/lib/cookiePreferences';
 
 const DISCORD_INVITE_URL = 'https://discord.gg/b3AZKC8qHd';
 

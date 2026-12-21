@@ -1,5 +1,12 @@
+import { AlertTriangle, Lock, GitBranch, X } from 'lucide-react';
 import { useState, useMemo, useCallback } from 'react';
-import { useLanguage } from '@/contexts/LanguageContext';
+
+import { PollAnswerField } from './PollAnswerField';
+import type { PollFormData, GuildPollQuestion, ResponseValue, QuestionCondition } from '@/types/poll';
+
+import { GlowCard } from '@/components/GlowCard';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -7,21 +14,10 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Badge } from '@/components/ui/badge';
-import { GlowCard } from '@/components/GlowCard';
-import { StarRating } from '@/components/ui/star-rating';
-import { Slider } from '@/components/ui/slider';
-import { RankingInput } from './RankingInput';
-import { AlertTriangle, Lock, GitBranch, X } from 'lucide-react';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { OTHER_OPTION_VALUE } from '@/types/poll';
-import type { PollFormData, QuestionFormData, GuildPollQuestion, ResponseValue, QuestionCondition } from '@/types/poll';
-import { clampScaleValue, formatScaleValue, getScaleConfig, roundToStep } from '@/lib/pollScale';
+
+
 
 interface PollPreviewDialogProps {
   open: boolean;
@@ -346,7 +342,7 @@ export const PollPreviewDialog = ({
           )}
 
           {/* Questions */}
-          {groupedQuestions.map((group, groupIndex) => (
+          {groupedQuestions.map((group) => (
             <div key={group.sectionId || 'general'} className="space-y-4">
               {/* Section header */}
               {group.sectionTitle && (
@@ -382,262 +378,14 @@ export const PollPreviewDialog = ({
                         </div>
                       </div>
 
-                      {/* Single choice */}
-                      {question.question_type === 'single_choice' && (
-                        <div className="space-y-2 pl-5">
-                          <RadioGroup
-                            value={(responses[question.id] as { type: 'single_choice'; value: string })?.value || ''}
-                            onValueChange={(value) => updateResponse(question.id, { type: 'single_choice', value })}
-                            className="space-y-2"
-                          >
-                            {question.options.map((option, optionIndex) => (
-                              <div key={optionIndex} className="flex items-center gap-3">
-                                <RadioGroupItem 
-                                  value={option} 
-                                  id={`preview-${question.id}-${optionIndex}`}
-                                  className="border-primary/50"
-                                />
-                                <Label 
-                                  htmlFor={`preview-${question.id}-${optionIndex}`} 
-                                  className="cursor-pointer text-foreground"
-                                >
-                                  {option}
-                                </Label>
-                              </div>
-                            ))}
-                            {question.allow_other && (
-                              <div className="space-y-2">
-                                <div className="flex items-center gap-3">
-                                  <RadioGroupItem 
-                                    value={OTHER_OPTION_VALUE} 
-                                    id={`preview-${question.id}-other`}
-                                    className="border-primary/50"
-                                  />
-                                  <Label 
-                                    htmlFor={`preview-${question.id}-other`} 
-                                    className="cursor-pointer text-foreground"
-                                  >
-                                    {t.polls?.otherSpecify}
-                                  </Label>
-                                </div>
-                                {(responses[question.id] as { type: 'single_choice'; value: string })?.value === OTHER_OPTION_VALUE && (
-                                  <Input
-                                    value={otherTexts[question.id] || ''}
-                                    onChange={(e) => updateOtherText(question.id, e.target.value)}
-                                    placeholder={t.polls?.otherPlaceholder}
-                                    className="ml-7 max-w-sm bg-background"
-                                    maxLength={100}
-                                  />
-                                )}
-                              </div>
-                            )}
-                          </RadioGroup>
-                        </div>
-                      )}
-
-                      {/* Multiple choice */}
-                      {question.question_type === 'multiple_choice' && (
-                        <div className="space-y-2 pl-5">
-                          {question.options.map((option, optionIndex) => {
-                            const currentValues = (responses[question.id] as { type: 'multiple_choice'; values: string[] })?.values || [];
-                            return (
-                              <div key={optionIndex} className="flex items-center gap-3">
-                                <Checkbox
-                                  id={`preview-${question.id}-${optionIndex}`}
-                                  checked={currentValues.includes(option)}
-                                  onCheckedChange={(checked) => {
-                                    const newValues = checked 
-                                      ? [...currentValues, option]
-                                      : currentValues.filter((v) => v !== option);
-                                    updateResponse(question.id, { type: 'multiple_choice', values: newValues });
-                                  }}
-                                />
-                                <Label 
-                                  htmlFor={`preview-${question.id}-${optionIndex}`} 
-                                  className="cursor-pointer text-foreground"
-                                >
-                                  {option}
-                                </Label>
-                              </div>
-                            );
-                          })}
-                          {question.allow_other && (
-                            <div className="space-y-2">
-                              <div className="flex items-center gap-3">
-                                <Checkbox
-                                  id={`preview-${question.id}-other`}
-                                  checked={((responses[question.id] as { type: 'multiple_choice'; values: string[] })?.values || []).includes(OTHER_OPTION_VALUE)}
-                                  onCheckedChange={(checked) => {
-                                    const currentValues = (responses[question.id] as { type: 'multiple_choice'; values: string[] })?.values || [];
-                                    const newValues = checked 
-                                      ? [...currentValues, OTHER_OPTION_VALUE]
-                                      : currentValues.filter((v) => v !== OTHER_OPTION_VALUE);
-                                    updateResponse(question.id, { type: 'multiple_choice', values: newValues });
-                                  }}
-                                />
-                                <Label 
-                                  htmlFor={`preview-${question.id}-other`} 
-                                  className="cursor-pointer text-foreground"
-                                >
-                                  {t.polls?.otherSpecify}
-                                </Label>
-                              </div>
-                              {((responses[question.id] as { type: 'multiple_choice'; values: string[] })?.values || []).includes(OTHER_OPTION_VALUE) && (
-                                <Input
-                                  value={otherTexts[question.id] || ''}
-                                  onChange={(e) => updateOtherText(question.id, e.target.value)}
-                                  placeholder={t.polls?.otherPlaceholder}
-                                  className="ml-7 max-w-sm bg-background"
-                                  maxLength={100}
-                                />
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Text */}
-                      {question.question_type === 'text' && (
-                        <Textarea
-                          value={(responses[question.id] as { type: 'text'; value: string })?.value || ''}
-                          onChange={(e) => updateResponse(question.id, { type: 'text', value: e.target.value })}
-                          placeholder={t.polls?.textResponsePlaceholder}
-                          className="bg-background resize-none"
-                          rows={3}
-                        />
-                      )}
-
-                      {/* Rating */}
-                      {question.question_type === 'rating' && (
-                        <div className="pl-5 space-y-3">
-                          <div className="flex flex-col items-center gap-2">
-                            <StarRating
-                              value={(responses[question.id] as { type: 'rating'; value: number })?.value ?? 0}
-                              onChange={(value) => updateResponse(question.id, { type: 'rating', value })}
-                              max={5}
-                              allowHalf={true}
-                              size="lg"
-                            />
-                            <div className="text-center">
-                              <span className="text-lg font-semibold text-primary">
-                                {(responses[question.id] as { type: 'rating'; value: number })?.value ?? 0}
-                              </span>
-                              <span className="text-muted-foreground"> / 5</span>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Date */}
-                      {question.question_type === 'date' && (
-                        <Input
-                          type="date"
-                          value={(responses[question.id] as { type: 'date'; value: string })?.value || ''}
-                          onChange={(e) => updateResponse(question.id, { type: 'date', value: e.target.value })}
-                          className="bg-background max-w-xs"
-                        />
-                      )}
-
-                      {/* Time */}
-                      {question.question_type === 'time' && (
-                        <Input
-                          type="time"
-                          value={(responses[question.id] as { type: 'time'; value: string })?.value || ''}
-                          onChange={(e) => updateResponse(question.id, { type: 'time', value: e.target.value })}
-                          className="bg-background max-w-xs"
-                        />
-                      )}
-
-                      {/* Datetime */}
-                      {question.question_type === 'datetime' && (
-                        <Input
-                          type="datetime-local"
-                          value={(responses[question.id] as { type: 'datetime'; value: string })?.value || ''}
-                          onChange={(e) => updateResponse(question.id, { type: 'datetime', value: e.target.value })}
-                          className="bg-background max-w-xs"
-                        />
-                      )}
-
-                      {/* Scale */}
-                      {question.question_type === 'scale' && (
-                        <div className="pl-5 space-y-3">
-                          {question.scale_config?.min_label || question.scale_config?.max_label ? (
-                            <div className="flex items-center justify-center gap-4 text-sm text-muted-foreground">
-                              {question.scale_config?.min_label && <span>{question.scale_config.min_label}</span>}
-                              <span>—</span>
-                              {question.scale_config?.max_label && <span>{question.scale_config.max_label}</span>}
-                            </div>
-                          ) : null}
-                          <div className="flex flex-col items-center gap-2">
-                            {(() => {
-                              const scaleConfig = getScaleConfig(question.scale_config);
-                              const responseValue = (responses[question.id] as { type: 'scale'; value: number })?.value ?? scaleConfig.min;
-                              const clampedValue = clampScaleValue(responseValue, scaleConfig.min, scaleConfig.max);
-                              const roundedValue = roundToStep(clampedValue, scaleConfig.step, scaleConfig.min);
-                              const formattedValue = formatScaleValue(roundedValue, scaleConfig.step);
-                              const formattedMax = formatScaleValue(scaleConfig.max, scaleConfig.step);
-                              const maxStars = Math.max(1, Math.round(scaleConfig.max - scaleConfig.min));
-                              const starValue = clampScaleValue(roundedValue - scaleConfig.min, 0, maxStars);
-                              const allowHalf = scaleConfig.step <= 0.5;
-
-                              return (
-                                <>
-                                  {scaleConfig.display === 'stars' ? (
-                                    <StarRating
-                                      value={starValue}
-                                      onChange={(value) => {
-                                        const next = clampScaleValue(
-                                          roundToStep(scaleConfig.min + value, scaleConfig.step, scaleConfig.min),
-                                          scaleConfig.min,
-                                          scaleConfig.max
-                                        );
-                                        updateResponse(question.id, { type: 'scale', value: next });
-                                      }}
-                                      max={maxStars}
-                                      allowHalf={allowHalf}
-                                      size="md"
-                                    />
-                                  ) : (
-                                    <div className="w-full max-w-md">
-                                      <Slider
-                                        min={scaleConfig.min}
-                                        max={scaleConfig.max}
-                                        step={scaleConfig.step}
-                                        value={[roundedValue]}
-                                        onValueChange={([value]) => {
-                                          const next = clampScaleValue(
-                                            roundToStep(value, scaleConfig.step, scaleConfig.min),
-                                            scaleConfig.min,
-                                            scaleConfig.max
-                                          );
-                                          updateResponse(question.id, { type: 'scale', value: next });
-                                        }}
-                                      />
-                                    </div>
-                                  )}
-                                  <div className="text-center">
-                                    <span className="text-lg font-semibold text-primary">
-                                      {formattedValue}
-                                    </span>
-                                    <span className="text-muted-foreground"> / {formattedMax}</span>
-                                  </div>
-                                </>
-                              );
-                            })()}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Ranking */}
-                      {question.question_type === 'ranking' && (
-                        <div className="pl-5">
-                          <p className="text-sm text-muted-foreground mb-2">{t.polls?.dragToRank}</p>
-                          <RankingInput
-                            items={(responses[question.id] as { type: 'ranking'; values: string[] })?.values || []}
-                            onChange={(items) => updateResponse(question.id, { type: 'ranking', values: items })}
-                          />
-                        </div>
-                      )}
+                      <PollAnswerField
+                        question={question}
+                        response={responses[question.id]}
+                        otherText={otherTexts[question.id]}
+                        onChange={(value) => updateResponse(question.id, value)}
+                        onOtherChange={(text) => updateOtherText(question.id, text)}
+                        preview
+                      />
                     </div>
                   </GlowCard>
                 );

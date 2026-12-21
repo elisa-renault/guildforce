@@ -1,11 +1,12 @@
-import { useState } from 'react';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Plus, Trash2, User } from 'lucide-react';
-import { PermissionType, PermissionRule, GuildMember } from '@/hooks/useGuildPermissions';
+import { useState } from 'react';
+
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { PermissionType, PermissionRule, GuildMember } from '@/hooks/useGuildPermissions';
 
 interface IndividualAccessEditorProps {
   permissions: PermissionRule[];
@@ -32,7 +33,6 @@ export const IndividualAccessEditor = ({
 
   // Group permissions by user
   const userRules = permissions.filter(p => p.access_type === 'user');
-  const rankRules = permissions.filter(p => p.access_type === 'rank');
   
   const userPermissionsMap = new Map<string, Set<PermissionType>>();
   userRules.forEach(rule => {

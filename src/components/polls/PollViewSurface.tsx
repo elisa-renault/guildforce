@@ -62,7 +62,7 @@ export const PollViewSurface = ({
   aiSummariesError,
 }: PollViewSurfaceProps) => {
   const { language, t } = useLanguage();
-  const showOuterHeader = !(showResultsPane && userCanViewResults);
+  const displayingResults = showResultsPane && userCanViewResults;
 
   const actions = (
     <>
@@ -91,41 +91,46 @@ export const PollViewSurface = ({
     </>
   );
 
-  return (
-    <PageContainer className="relative z-10 mx-auto max-w-5xl py-4 md:py-5" width="workspace">
-      {showOuterHeader && (
-        <PageHeader
-          className="mb-4"
-          title={poll.title}
-          description={poll.description}
-          bordered={false}
-          actions={actions}
-          meta={(
-            <>
-              {poll.roster?.name && (
-                <span className="rounded bg-muted/45 px-2 py-1 text-xs font-medium text-foreground">
-                  {poll.roster.name}
-                </span>
-              )}
-              {poll.ends_at && (
-                <span className={isClosed ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
-                  {isClosed
-                    ? t.polls.closed
-                    : `${t.polls.endsOn}: ${formatDateLocalized(poll.ends_at, language, { dateStyle: 'medium' })}`}
-                </span>
-              )}
-            </>
-          )}
-        />
-      )}
-
-      {!showOuterHeader && (
+  const renderHeader = () => {
+    if (displayingResults) {
+      return (
         <div className="mb-6 flex items-center justify-between gap-3">
           {actions}
         </div>
-      )}
+      );
+    }
+    return (
+      <PageHeader
+        className="mb-4"
+        title={poll.title}
+        description={poll.description}
+        bordered={false}
+        actions={actions}
+        meta={(
+          <>
+            {poll.roster?.name && (
+              <span className="rounded bg-muted/45 px-2 py-1 text-xs font-medium text-foreground">
+                {poll.roster.name}
+              </span>
+            )}
+            {poll.ends_at && (
+              <span className={isClosed ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
+                {isClosed
+                  ? t.polls.closed
+                  : `${t.polls.endsOn}: ${formatDateLocalized(poll.ends_at, language, { dateStyle: 'medium' })}`}
+              </span>
+            )}
+          </>
+        )}
+      />
+    );
+  };
 
-      {showResultsPane && userCanViewResults ? (
+  return (
+    <PageContainer className="relative z-10 mx-auto max-w-5xl py-4 md:py-5" width="workspace">
+      {renderHeader()}
+
+      {displayingResults ? (
         <div className="space-y-6">
           {hasResponded && !isClosed && userCanRespond && (
             <div className="flex items-center justify-between rounded-lg border border-primary/30 bg-primary/10 p-4">

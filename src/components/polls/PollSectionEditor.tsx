@@ -1,13 +1,15 @@
-import { useLanguage } from '@/contexts/LanguageContext';
+import { ChevronDown, ChevronUp, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+
+import { PollQuestionEditor } from './PollQuestionEditor';
+import type { SectionFormData, QuestionFormData } from '@/types/poll';
+
+import { GlowCard } from '@/components/GlowCard';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { GlowCard } from '@/components/GlowCard';
-import { PollQuestionEditor } from './PollQuestionEditor';
-import { ChevronDown, ChevronUp, GripVertical, Plus, Trash2 } from 'lucide-react';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { useState } from 'react';
-import type { SectionFormData, QuestionFormData } from '@/types/poll';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { interpolateMessage } from '@/i18n/format';
 import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
 

@@ -4,15 +4,19 @@
  * - In production: captures silently to logCapture for bug reports
  */
 
-import { getRecentLogs } from './logCapture';
+import createDebug from 'debug';
+
+import './logCapture';
 
 const isDev = import.meta.env.DEV;
 
-// Original console methods (saved before logCapture patches them)
-const originalConsoleInfo = console.info.bind(console);
+const devInfo = createDebug('guildforce:info');
+const devDebug = createDebug('guildforce:debug');
+devInfo.enabled = isDev;
+devDebug.enabled = isDev;
+
 const originalConsoleWarn = console.warn.bind(console);
 const originalConsoleError = console.error.bind(console);
-const originalConsoleDebug = console.debug.bind(console);
 
 /**
  * Logger utility - use instead of console.log/error/warn
@@ -23,7 +27,7 @@ export const log = {
    */
   debug: (...args: unknown[]) => {
     if (isDev) {
-      originalConsoleDebug('[DEBUG]', ...args);
+      devDebug('[DEBUG]', ...args);
     }
   },
 
@@ -32,7 +36,7 @@ export const log = {
    */
   info: (...args: unknown[]) => {
     if (isDev) {
-      originalConsoleInfo('[INFO]', ...args);
+      devInfo('[INFO]', ...args);
     }
   },
 

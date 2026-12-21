@@ -1,14 +1,16 @@
 import { useState, useEffect } from 'react';
+
+import { RosterAccessEditor } from './RosterAccessEditor';
+
+import { CosmicButton } from '@/components/CosmicButton';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useToast } from '@/hooks/use-toast';
 import { useGuildRankLabels } from '@/hooks/useGuildRankLabels';
-import { supabase } from '@/integrations/supabase/client';
-import { CosmicButton } from '@/components/CosmicButton';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { RosterAccessEditor } from './RosterAccessEditor';
 import { resolveSemanticMessage } from '@/i18n/semantic';
+import { supabase } from '@/integrations/supabase/client';
 import { toNormalizedRealmSlug } from '@/lib/guildDiscovery';
 import { formatRankLabel } from '@/lib/rankLabel';
 
@@ -52,101 +54,99 @@ export const RosterEditDialog = ({ open, onOpenChange, rosterId, guildId, onSave
   const [ranks, setRanks] = useState<GuildRank[]>([]);
 
   useEffect(() => {
-    if (open && rosterId) {
-      loadRosterData();
-    }
-  }, [open, rosterId, rankLabels]);
+    const loadRosterData = async () => {
+      setLoading(true);
+      try {
+        // Load roster
+        const { data: roster } = await supabase
+          .from('rosters')
+          .select('*')
+          .eq('id', rosterId)
+          .single();
 
-  const loadRosterData = async () => {
-    setLoading(true);
-    try {
-      // Load roster
-      const { data: roster } = await supabase
-        .from('rosters')
-        .select('*')
-        .eq('id', rosterId)
-        .single();
-
-      if (roster) {
-        setFormName(roster.name);
-        setFormDescription(roster.description || '');
-      }
-
-      // Load access rules
-      const { data: rulesData } = await supabase
-        .from('roster_access_rules')
-        .select('*')
-        .eq('roster_id', rosterId);
-
-      if (rulesData) {
-        setFormAccessRules(rulesData.map(r => ({
-          access_type: r.access_type as 'user' | 'rank',
-          user_id: r.user_id ?? undefined,
-          min_rank_index: r.min_rank_index ?? undefined,
-          max_rank_index: r.max_rank_index ?? undefined,
-        })));
-      }
-
-      // Load guild members
-      const { data: membersData } = await supabase
-        .from('guild_members')
-        .select('user_id')
-        .eq('guild_id', guildId);
-
-      if (membersData) {
-        const userIds = membersData.map(m => m.user_id);
-        const { data: profilesData } = await supabase
-          .from('profiles')
-          .select('id, username')
-          .in('id', userIds);
-
-        setMembers(membersData.map(m => ({
-          user_id: m.user_id,
-          username: profilesData?.find(p => p.id === m.user_id)?.username || 'Unknown',
-        })));
-      }
-
-      // Load ranks
-      const { data: guildData } = await supabase
-        .from('guilds')
-        .select('name, server, region')
-        .eq('id', guildId)
-        .single();
-
-      if (guildData) {
-        const { data: ranksData } = await supabase
-          .from('wow_guild_memberships')
-          .select('rank_index, rank_name')
-          .ilike('guild_name', guildData.name)
-          .ilike('guild_realm_slug', toNormalizedRealmSlug(guildData.server))
-          .ilike('guild_region', guildData.region);
-
-        if (ranksData) {
-          const uniqueRanks = new Map<number, string>();
-          ranksData.forEach(r => {
-            if (!uniqueRanks.has(r.rank_index)) {
-              const normalizedLabel = formatRankLabel({
-                rankName: r.rank_name,
-                rankIndex: r.rank_index,
-                rankLabel,
-                guildMasterLabel: t.guild.rank0,
-                customLabel: rankLabels[r.rank_index],
-              });
-              uniqueRanks.set(r.rank_index, normalizedLabel);
-            }
-          });
-
-          setRanks(Array.from(uniqueRanks.entries())
-            .map(([rank_index, rank_name]) => ({ rank_index, rank_name }))
-            .sort((a, b) => a.rank_index - b.rank_index));
+        if (roster) {
+          setFormName(roster.name);
+          setFormDescription(roster.description || '');
         }
+
+        // Load access rules
+        const { data: rulesData } = await supabase
+          .from('roster_access_rules')
+          .select('*')
+          .eq('roster_id', rosterId);
+
+        if (rulesData) {
+          setFormAccessRules(rulesData.map(r => ({
+            access_type: r.access_type as 'user' | 'rank',
+            user_id: r.user_id ?? undefined,
+            min_rank_index: r.min_rank_index ?? undefined,
+            max_rank_index: r.max_rank_index ?? undefined,
+          })));
+        }
+
+        // Load guild members
+        const { data: membersData } = await supabase
+          .from('guild_members')
+          .select('user_id')
+          .eq('guild_id', guildId);
+
+        if (membersData) {
+          const userIds = membersData.map(m => m.user_id);
+          const { data: profilesData } = await supabase
+            .from('profiles')
+            .select('id, username')
+            .in('id', userIds);
+
+          setMembers(membersData.map(m => ({
+            user_id: m.user_id,
+            username: profilesData?.find(p => p.id === m.user_id)?.username || 'Unknown',
+          })));
+        }
+
+        // Load ranks
+        const { data: guildData } = await supabase
+          .from('guilds')
+          .select('name, server, region')
+          .eq('id', guildId)
+          .single();
+
+        if (guildData) {
+          const { data: ranksData } = await supabase
+            .from('wow_guild_memberships')
+            .select('rank_index, rank_name')
+            .ilike('guild_name', guildData.name)
+            .ilike('guild_realm_slug', toNormalizedRealmSlug(guildData.server))
+            .ilike('guild_region', guildData.region);
+
+          if (ranksData) {
+            const uniqueRanks = new Map<number, string>();
+            ranksData.forEach(r => {
+              if (!uniqueRanks.has(r.rank_index)) {
+                const normalizedLabel = formatRankLabel({
+                  rankName: r.rank_name,
+                  rankIndex: r.rank_index,
+                  rankLabel,
+                  guildMasterLabel: t.guild.rank0,
+                  customLabel: rankLabels[r.rank_index],
+                });
+                uniqueRanks.set(r.rank_index, normalizedLabel);
+              }
+            });
+
+            setRanks(Array.from(uniqueRanks.entries())
+              .map(([rank_index, rank_name]) => ({ rank_index, rank_name }))
+              .sort((a, b) => a.rank_index - b.rank_index));
+          }
+        }
+      } catch {
+        // Roster data loading error handled silently
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      // Roster data loading error handled silently
-    } finally {
-      setLoading(false);
-    }
-  };
+    };
+
+    if (open && rosterId) void loadRosterData();
+  }, [open, rosterId, guildId, rankLabels, rankLabel, t.guild.rank0]);
 
   const handleSave = async () => {
     if (!formName.trim()) return;

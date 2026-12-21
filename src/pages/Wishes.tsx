@@ -1,33 +1,34 @@
+import { Loader2, Lock, Clock, Save } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { getClassById, getLocalizedClassName } from '@/data/wowClasses';
-import { useAuth } from '@/contexts/AuthContext';
-import { useToast } from '@/hooks/use-toast';
-import { supabase } from '@/integrations/supabase/client';
+
+import type { GuildSeason } from '@/types/seasons';
+
 import { CommitmentStatus } from '@/components/CommitmentToggle';
-import { CosmicButton } from '@/components/CosmicButton';
 import { CosmicBackground } from '@/components/CosmicBackground';
+import { CosmicButton } from '@/components/CosmicButton';
+import { GuildWorkspaceShell } from '@/components/guild';
 import { ContextualToolbar } from '@/components/layout/ContextualToolbar';
 import { PageContainer } from '@/components/layout/PageContainer';
-import { GuildWorkspaceShell } from '@/components/guild';
 import { RosterSelector } from '@/components/roster';
 import { SeasonSelector, SeasonStateCallout } from '@/components/seasons/SeasonSelector';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { WishFormEditor } from '@/components/wishes/WishFormEditor';
-import type { GuildSeason } from '@/types/seasons';
-import { Loader2, Lock, Clock, Save } from 'lucide-react';
-
-import { findGuildByRouteSlugs } from '@/lib/findGuildByRouteSlugs';
-import { KILL_SWITCH_FEATURE_FLAGS, useKillSwitchFeatureEnabled } from '@/lib/featureFlags';
-import { capturePostHogProductEvent, trackProductEvent } from '@/lib/productEvents';
-import { resolveSpecOrder } from '@/lib/wishOrder';
+import { useAuth } from '@/contexts/AuthContext';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { getClassById, getLocalizedClassName } from '@/data/wowClasses';
+import { useToast } from '@/hooks/use-toast';
 import { formatDateTimeLocalized, formatLabelValue, interpolateMessage } from '@/i18n/format';
 import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
-import { isSeasonFilteringEnabled, isSeasonSchemaUnavailable, type SeasonSupportMode } from '@/lib/seasonSupport';
-import { resolveWishLockState } from '@/lib/wishLock';
-import { cn } from '@/lib/utils';
+import { supabase } from '@/integrations/supabase/client';
 import { toneCalloutClass, toneTextClass } from '@/lib/design-tokens';
+import { KILL_SWITCH_FEATURE_FLAGS, useKillSwitchFeatureEnabled } from '@/lib/featureFlags';
+import { findGuildByRouteSlugs } from '@/lib/findGuildByRouteSlugs';
+import { capturePostHogProductEvent, trackProductEvent } from '@/lib/productEvents';
+import { isSeasonFilteringEnabled, isSeasonSchemaUnavailable, type SeasonSupportMode } from '@/lib/seasonSupport';
+import { cn } from '@/lib/utils';
+import { resolveWishLockState } from '@/lib/wishLock';
+import { resolveSpecOrder } from '@/lib/wishOrder';
 
 interface WishData {
   id: string;
@@ -71,11 +72,11 @@ const Wishes = () => {
     { id: 'wish-2', classId: '', specIds: [], comment: '' },
     { id: 'wish-3', classId: '', specIds: [], comment: '' },
   ]);
-  
+
   // Roster state
   const [rosters, setRosters] = useState<RosterData[]>([]);
   const [selectedRosterId, setSelectedRosterId] = useState<string | null>(null);
-  
+
   // GM and permissions state
   const [isGM, setIsGM] = useState(false);
   const [hasActivityPermission, setHasActivityPermission] = useState(false);
@@ -104,24 +105,22 @@ const Wishes = () => {
         serverSlug,
         guildSlug,
       });
-      
+
       if (!matchedGuild) {
         navigate('/guilds');
         return;
       }
-      
+
       const foundGuildId = matchedGuild.id;
       setGuildId(foundGuildId);
-      setGuild({ 
-        name: matchedGuild.name, 
-        server: matchedGuild.server, 
-        region: matchedGuild.region || 'eu', 
+      setGuild({
+        name: matchedGuild.name,
+        server: matchedGuild.server,
+        region: matchedGuild.region || 'eu',
         faction: matchedGuild.faction,
-        avatar_url: matchedGuild.avatar_url 
+        avatar_url: matchedGuild.avatar_url
       });
 
-      let initialSeason: GuildSeason | null = null;
-      let initialRosterId: string | null = null;
 
       // Check if user is GM
       const { data: gmCheck } = await supabase.rpc('is_guild_gm', {
@@ -138,82 +137,88 @@ const Wishes = () => {
       });
       setHasActivityPermission(!!activityPerm);
 
-      // Fetch rosters and check access
-      const { data: rostersData } = await supabase
-        .from('rosters')
-        .select('*')
-        .eq('guild_id', foundGuildId)
-        .order('is_default', { ascending: false })
-        .order('created_at', { ascending: true });
+      const loadAccessibleRosters = async () => {
+        let initialSeason: GuildSeason | null = null;
+        let initialRosterId: string | null = null;
+        // Fetch rosters and check access
+        const { data: rostersData } = await supabase
+          .from('rosters')
+          .select('*')
+          .eq('guild_id', foundGuildId)
+          .order('is_default', { ascending: false })
+          .order('created_at', { ascending: true });
 
-      if (rostersData) {
-        // Check access for each roster - only show accessible ones on Wishes page
-        const rostersWithAccess: RosterData[] = [];
-        for (const roster of rostersData) {
-          const { data: hasAccess } = await supabase.rpc('has_roster_access', {
-            p_roster_id: roster.id,
-            p_user_id: user.id,
-          });
-          if (hasAccess) {
-            rostersWithAccess.push({
-              id: roster.id,
-              name: roster.name,
-              is_default: roster.is_default,
-              hasAccess: true,
-              wishes_locked: roster.wishes_locked,
-              wishes_lock_at: roster.wishes_lock_at,
+        if (rostersData) {
+          // Check access for each roster - only show accessible ones on Wishes page
+          const rostersWithAccess: RosterData[] = [];
+          for (const roster of rostersData) {
+            const { data: hasAccess } = await supabase.rpc('has_roster_access', {
+              p_roster_id: roster.id,
+              p_user_id: user.id,
             });
+            if (hasAccess) {
+              rostersWithAccess.push({
+                id: roster.id,
+                name: roster.name,
+                is_default: roster.is_default,
+                hasAccess: true,
+                wishes_locked: roster.wishes_locked,
+                wishes_lock_at: roster.wishes_lock_at,
+              });
+            }
           }
-        }
-        setRosters(rostersWithAccess);
-        
-        // Select roster from querystring (when coming from roster table) or default roster
-        const requested = requestedRosterId
-          ? rostersWithAccess.find(r => r.id === requestedRosterId)
-          : undefined;
-        const defaultRoster = rostersWithAccess.find(r => r.is_default) || rostersWithAccess[0];
-        const initialRoster = requested || defaultRoster;
-        if (initialRoster) {
-          initialRosterId = initialRoster.id;
-          setSelectedRosterId(initialRoster.id);
+          setRosters(rostersWithAccess);
 
-          if (!rosterSeasonsEnabled) {
-            setSeasonSupportMode('legacy');
-            setSeasons([]);
-            setSelectedSeasonId(null);
-          } else {
-            const { data: seasonsData, error: seasonsError } = await supabase
-              .from('roster_wish_seasons')
-              .select('*')
-              .eq('guild_id', foundGuildId)
-              .eq('roster_id', initialRoster.id)
-              .order('state', { ascending: true })
-              .order('created_at', { ascending: false });
-            if (seasonsError && isSeasonSchemaUnavailable(seasonsError)) {
+          // Select roster from querystring (when coming from roster table) or default roster
+          const requested = requestedRosterId
+            ? rostersWithAccess.find(r => r.id === requestedRosterId)
+            : undefined;
+          const defaultRoster = rostersWithAccess.find(r => r.is_default) || rostersWithAccess[0];
+          const initialRoster = requested || defaultRoster;
+          if (initialRoster) {
+            initialRosterId = initialRoster.id;
+            setSelectedRosterId(initialRoster.id);
+
+            if (!rosterSeasonsEnabled) {
               setSeasonSupportMode('legacy');
               setSeasons([]);
               setSelectedSeasonId(null);
             } else {
-              const nextSeasons = (seasonsData || []) as GuildSeason[];
-              if (nextSeasons.length === 0) {
+              const { data: seasonsData, error: seasonsError } = await supabase
+                .from('roster_wish_seasons')
+                .select('*')
+                .eq('guild_id', foundGuildId)
+                .eq('roster_id', initialRoster.id)
+                .order('state', { ascending: true })
+                .order('created_at', { ascending: false });
+              if (seasonsError && isSeasonSchemaUnavailable(seasonsError)) {
                 setSeasonSupportMode('legacy');
                 setSeasons([]);
                 setSelectedSeasonId(null);
               } else {
-                setSeasonSupportMode('enabled');
-                setSeasons(nextSeasons);
-                initialSeason =
-                  nextSeasons.find((season) => season.id === requestedSeasonId) ||
-                  nextSeasons.find((season) => season.state === 'active') ||
-                  nextSeasons[0];
-                if (initialSeason) {
-                  setSelectedSeasonId(initialSeason.id);
+                const nextSeasons = (seasonsData || []) as GuildSeason[];
+                if (nextSeasons.length === 0) {
+                  setSeasonSupportMode('legacy');
+                  setSeasons([]);
+                  setSelectedSeasonId(null);
+                } else {
+                  setSeasonSupportMode('enabled');
+                  setSeasons(nextSeasons);
+                  initialSeason =
+                    nextSeasons.find((season) => season.id === requestedSeasonId) ||
+                    nextSeasons.find((season) => season.state === 'active') ||
+                    nextSeasons[0];
+                  if (initialSeason) {
+                    setSelectedSeasonId(initialSeason.id);
+                  }
                 }
               }
             }
           }
         }
-      }
+        return { initialSeason, initialRosterId };
+      };
+      const { initialSeason, initialRosterId } = await loadAccessibleRosters();
 
       const { data: memberData } = await supabase
         .from('guild_members')
@@ -413,18 +418,10 @@ const Wishes = () => {
     });
   };
 
-  const saveWishes = async () => {
-    if (!user || !guildId) {
-      toast({ title: t.errors.generic, description: s('wishes.session_expired'), variant: 'destructive' });
-      return;
-    }
-    if (!selectedRosterId) {
-      toast({ title: t.errors.generic, description: t.wishes.noRosterSelected, variant: 'destructive' });
-      return;
-    }
+  const canSaveWishes = () => {
     if (seasonSupportMode === 'enabled' && (!selectedSeasonId || selectedSeason?.state !== 'active')) {
       toast({ title: t.seasons.archived, description: selectedSeason?.state === 'draft' ? t.seasons.draftHint : t.seasons.archivedHint, variant: 'destructive' });
-      return;
+      return false;
     }
 
     const rosterLockState = resolveWishLockState({
@@ -438,9 +435,9 @@ const Wishes = () => {
         description: rosterLockState.reason === 'member' ? t.wishes.lockedMemberDesc : t.wishes.lockedRosterDesc,
         variant: 'destructive',
       });
-      return;
+      return false;
     }
-    
+
     // Validate: each wish with a class must have at least one spec
     const invalidWish = wishes.find(w => w.classId && w.specIds.length === 0);
     if (invalidWish) {
@@ -452,8 +449,21 @@ const Wishes = () => {
         }),
         variant: 'destructive'
       });
+      return false;
+    }
+    return true;
+  };
+
+  const saveWishes = async () => {
+    if (!user || !guildId) {
+      toast({ title: t.errors.generic, description: s('wishes.session_expired'), variant: 'destructive' });
       return;
     }
+    if (!selectedRosterId) {
+      toast({ title: t.errors.generic, description: t.wishes.noRosterSelected, variant: 'destructive' });
+      return;
+    }
+    if (!canSaveWishes()) return;
     setSaving(true);
 
     try {
@@ -491,62 +501,65 @@ const Wishes = () => {
         rosterId: selectedRosterId,
       });
 
-      const [{ data: intentData }, { data: memberData }, { data: wishesData }] = await Promise.all([
-        seasonSupportMode === 'enabled' && selectedSeasonId
-          ? supabase
-              .from('guild_season_member_intents')
-              .select('commitment_status')
-              .eq('guild_id', guildId)
-              .eq('roster_id', selectedRosterId)
-              .eq('season_id', selectedSeasonId)
-              .eq('user_id', user.id)
-              .maybeSingle()
-          : Promise.resolve({ data: null }),
-        supabase
-          .from('guild_members')
-          .select('status, wishes_locked')
-          .eq('guild_id', guildId)
-          .eq('user_id', user.id)
-          .single(),
-        (() => {
-          let query = supabase
-            .from('class_wishes')
-            .select('*')
+      const reloadSavedWishes = async () => {
+        const [{ data: intentData }, { data: memberData }, { data: wishesData }] = await Promise.all([
+          seasonSupportMode === 'enabled' && selectedSeasonId
+            ? supabase
+                .from('guild_season_member_intents')
+                .select('commitment_status')
+                .eq('guild_id', guildId)
+                .eq('roster_id', selectedRosterId)
+                .eq('season_id', selectedSeasonId)
+                .eq('user_id', user.id)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+          supabase
+            .from('guild_members')
+            .select('status, wishes_locked')
             .eq('guild_id', guildId)
             .eq('user_id', user.id)
-            .eq('roster_id', selectedRosterId);
-          if (seasonSupportMode === 'enabled' && selectedSeasonId) {
-            query = query.eq('season_id', selectedSeasonId);
-          }
-          return query.order('choice_index');
-        })(),
-      ]);
-
-      if (memberData || intentData) {
-        const statusMap: Record<string, CommitmentStatus> = {
-          confirmed: 'confirmed',
-          potential: 'undecided',
-          withdrawn: 'withdrawn',
-        };
-        setConfirmed(statusMap[intentData?.commitment_status || memberData?.status || 'potential'] || 'undecided');
-        setMemberWishesLocked(!!memberData?.wishes_locked);
-      }
-
-      if (wishesData && wishesData.length > 0) {
-        const loadedWishes: WishData[] = wishesData.map((w, index) => ({
-          id: `wish-${index + 1}`,
-          classId: w.class_id,
-          specIds: resolveSpecOrder(w.spec_ids || [], w.spec_order),
-          comment: w.comment || '',
-        }));
-        setWishes(loadedWishes);
-      } else {
-        setWishes([
-          { id: 'wish-1', classId: '', specIds: [], comment: '' },
-          { id: 'wish-2', classId: '', specIds: [], comment: '' },
-          { id: 'wish-3', classId: '', specIds: [], comment: '' },
+            .single(),
+          (() => {
+            let query = supabase
+              .from('class_wishes')
+              .select('*')
+              .eq('guild_id', guildId)
+              .eq('user_id', user.id)
+              .eq('roster_id', selectedRosterId);
+            if (seasonSupportMode === 'enabled' && selectedSeasonId) {
+              query = query.eq('season_id', selectedSeasonId);
+            }
+            return query.order('choice_index');
+          })(),
         ]);
-      }
+
+        if (memberData || intentData) {
+          const statusMap: Record<string, CommitmentStatus> = {
+            confirmed: 'confirmed',
+            potential: 'undecided',
+            withdrawn: 'withdrawn',
+          };
+          setConfirmed(statusMap[intentData?.commitment_status || memberData?.status || 'potential'] || 'undecided');
+          setMemberWishesLocked(!!memberData?.wishes_locked);
+        }
+
+        if (wishesData && wishesData.length > 0) {
+          const loadedWishes: WishData[] = wishesData.map((w, index) => ({
+            id: `wish-${index + 1}`,
+            classId: w.class_id,
+            specIds: resolveSpecOrder(w.spec_ids || [], w.spec_order),
+            comment: w.comment || '',
+          }));
+          setWishes(loadedWishes);
+        } else {
+          setWishes([
+            { id: 'wish-1', classId: '', specIds: [], comment: '' },
+            { id: 'wish-2', classId: '', specIds: [], comment: '' },
+            { id: 'wish-3', classId: '', specIds: [], comment: '' },
+          ]);
+        }
+      };
+      await reloadSavedWishes();
 
       toast({ title: t.wishes.wishesSaved });
     } catch (error: unknown) {
@@ -578,7 +591,7 @@ const Wishes = () => {
 
   if (!guild) return null;
 
-  const workspaceToolbar = (
+  const renderWorkspaceToolbar = () => (
     <PageContainer className="py-2" width="workspace">
             <ContextualToolbar
               className="border-border/30 bg-card/10 p-2"
@@ -651,7 +664,7 @@ const Wishes = () => {
       isGM={isGM}
       hasSettingsPermission={isGM || hasActivityPermission}
       activeTab="wishes"
-      toolbar={workspaceToolbar}
+      toolbar={renderWorkspaceToolbar()}
       context={{
         roster: currentRoster?.name,
         season: selectedSeason?.name,

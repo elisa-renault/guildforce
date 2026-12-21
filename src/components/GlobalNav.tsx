@@ -29,6 +29,22 @@ import { getRouteMeta } from '@/routes';
 
 const DISCORD_INVITE_URL = 'https://discord.gg/b3AZKC8qHd';
 
+const menuCopyByLanguage: Partial<Record<ReturnType<typeof useLanguage>['language'], { account: string; adminTools: string }>> = {
+  fr: {
+    account: 'Compte',
+    adminTools: 'Administration',
+  },
+  'zh-TW': {
+    account: '帳號',
+    adminTools: '管理工具',
+  },
+};
+
+const getMenuCopy = (language: ReturnType<typeof useLanguage>['language']) => menuCopyByLanguage[language] ?? {
+  account: 'Account',
+  adminTools: 'Admin tools',
+};
+
 export const GlobalNav = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -37,27 +53,16 @@ export const GlobalNav = () => {
   const { isAdmin } = useIsAdmin();
   const headerRef = useRef<HTMLElement | null>(null);
   const routeMeta = getRouteMeta(location.pathname);
+  const hideGlobalNav = routeMeta?.hideGlobalNav;
   const sm = (key: Parameters<typeof resolveSemanticMessage>[0]['key']) =>
     resolveSemanticMessage({ key, language, translations: t });
-  const menuCopyByLanguage: Partial<Record<typeof language, { account: string; adminTools: string }>> = {
-    fr: {
-      account: 'Compte',
-      adminTools: 'Administration',
-    },
-    'zh-TW': {
-      account: '帳號',
-      adminTools: '管理工具',
-    },
-  };
-  const menuCopy = menuCopyByLanguage[language] ?? {
-    account: 'Account',
-    adminTools: 'Admin tools',
-  };
+  const menuCopy = getMenuCopy(language);
   const isDemoRoute = isDemoPath(location.pathname);
-  const showAuthenticatedChrome = Boolean(user) || isDemoRoute;
+  const showDemoUser = isDemoRoute && !user;
+  const showAuthenticatedChrome = Boolean(user || isDemoRoute);
 
   useLayoutEffect(() => {
-    if (routeMeta?.hideGlobalNav) {
+    if (hideGlobalNav) {
       document.documentElement.style.setProperty('--global-nav-extra-offset', '0px');
       return;
     }
@@ -86,9 +91,9 @@ export const GlobalNav = () => {
       window.removeEventListener('resize', updateOffset);
       document.documentElement.style.setProperty('--global-nav-extra-offset', '0px');
     };
-  }, [routeMeta?.hideGlobalNav, isImpersonating, impersonationTarget?.username]);
+  }, [hideGlobalNav, isImpersonating, impersonationTarget?.username]);
 
-  if (routeMeta?.hideGlobalNav) return null;
+  if (hideGlobalNav) return null;
 
   const handleRestoreAdmin = async () => {
     try {
@@ -100,7 +105,7 @@ export const GlobalNav = () => {
   };
 
   const handleSignOut = () => {
-    if (isDemoRoute && !user) {
+    if (showDemoUser) {
       navigate('/auth');
       return;
     }
@@ -108,9 +113,9 @@ export const GlobalNav = () => {
     void signOut();
   };
 
-  const userLabel = isDemoRoute && !user
-    ? demoGuildSession.user.username
-    : profile?.username || profile?.battletag || t.profile.title;
+  const account = showDemoUser ? demoGuildSession.user : profile;
+  const userBattletag = account?.battletag;
+  const userLabel = account?.username || userBattletag || t.profile.title;
 
   return (
     <header ref={headerRef} data-global-nav className="fixed top-0 left-0 right-0 z-50 glass-header" role="banner">
@@ -165,7 +170,7 @@ export const GlobalNav = () => {
           <>
           <div className="flex min-w-0 flex-1 items-center gap-3 md:gap-4 lg:gap-6">
             <div className="flex min-w-0 items-center gap-2 md:gap-3">
-              {isDemoRoute && !user ? (
+              {showDemoUser ? (
                 <button
                   type="button"
                   onClick={() => navigate('/demo')}
@@ -224,9 +229,9 @@ export const GlobalNav = () => {
                 <DropdownMenuContent align="end" className="w-56 border-border/50 bg-background/95 backdrop-blur-xl">
                   <DropdownMenuLabel className="min-w-0">
                     <span className="block truncate text-sm">{userLabel}</span>
-                    {(isDemoRoute && !user ? demoGuildSession.user.battletag : profile?.battletag) ? (
+                    {(userBattletag) ? (
                       <span className="block truncate text-xs font-normal text-muted-foreground">
-                        {isDemoRoute && !user ? demoGuildSession.user.battletag : profile?.battletag}
+                        {userBattletag}
                       </span>
                     ) : null}
                   </DropdownMenuLabel>

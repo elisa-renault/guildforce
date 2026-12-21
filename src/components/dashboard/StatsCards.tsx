@@ -1,4 +1,5 @@
 import { Users, CheckCircle, Shield, Heart, Swords, Sword, Crosshair } from 'lucide-react';
+
 import { useLanguage } from '@/contexts/LanguageContext';
 import { RoleStats, RangeStats } from '@/types/guild';
 

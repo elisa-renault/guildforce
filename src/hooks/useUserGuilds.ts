@@ -38,6 +38,25 @@ interface UseUserGuildsOptions {
 const dedupeGuildsById = <T extends { id: string }>(guilds: T[]) =>
   Array.from(new Map(guilds.map((guild) => [guild.id, guild])).values());
 
+function resolveMainGuildKey(
+  memberships: Array<{
+    character_id: string;
+    guild_region: string;
+    guild_name: string;
+    guild_realm_slug: string | null;
+    guild_realm: string;
+  }>,
+  mainId?: string,
+) {
+  const membership = mainId ? memberships.find(row => row.character_id === mainId) : null;
+  if (!membership) return null;
+  return buildGuildDiscoveryKey({
+    region: membership.guild_region || 'eu',
+    guildName: membership.guild_name,
+    realmNameOrSlug: membership.guild_realm_slug || membership.guild_realm,
+  });
+}
+
 export const useUserGuilds = ({ enabled = true }: UseUserGuildsOptions = {}) => {
   const { user, profile } = useAuth();
   const [guilds, setGuilds] = useState<UserGuildSummary[]>([]);
@@ -199,17 +218,7 @@ export const useUserGuilds = ({ enabled = true }: UseUserGuildsOptions = {}) => 
         });
       }
 
-      const mainGuildMembership = mainCharResult.data?.[0]
-        ? syncedMemberships.find((membership) => membership.character_id === mainCharResult.data?.[0].id) || null
-        : null;
-
-      const mainGuildKey = mainGuildMembership
-        ? buildGuildDiscoveryKey({
-            region: mainGuildMembership.guild_region || 'eu',
-            guildName: mainGuildMembership.guild_name,
-            realmNameOrSlug: mainGuildMembership.guild_realm_slug || mainGuildMembership.guild_realm,
-          })
-        : null;
+      const mainGuildKey = resolveMainGuildKey(syncedMemberships, mainCharResult.data?.[0]?.id);
 
       const mergedGuilds = mergeGuildDiscoverySources({
         appGuilds,

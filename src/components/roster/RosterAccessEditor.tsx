@@ -1,8 +1,9 @@
+import { Plus, Trash2, Users, Crown } from 'lucide-react';
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { useLanguage } from '@/contexts/LanguageContext';
+
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Plus, Trash2, Users, Crown } from 'lucide-react';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { resolveSemanticMessage } from '@/i18n/semantic';
 import { formatRankLabel } from '@/lib/rankLabel';
 
@@ -223,11 +224,6 @@ export const RosterAccessEditor = ({ accessRules, members, ranks, onChange }: Ro
   // Sort ranks by index
   const sortedRanks = [...ranks].sort((a, b) => a.rank_index - b.rank_index);
   const maxRankIndex = sortedRanks.length > 0 ? Math.max(...sortedRanks.map(r => r.rank_index)) : 9;
-
-  const addRankRule = () => {
-    // Start with just GM selected
-    onChange([...accessRules, { access_type: 'rank', min_rank_index: 0, max_rank_index: 0 }]);
-  };
 
   const addUserRule = () => {
     onChange([...accessRules, { access_type: 'user', user_id: members[0]?.user_id }]);

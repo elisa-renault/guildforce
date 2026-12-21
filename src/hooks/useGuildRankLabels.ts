@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { supabase } from '@/integrations/supabase/client';
 import type { GuildRankLabelMap } from '@/lib/rankLabel';
+
+import { supabase } from '@/integrations/supabase/client';
 
 interface UseGuildRankLabelsOptions {
   guildId?: string | null;

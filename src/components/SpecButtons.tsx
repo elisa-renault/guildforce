@@ -1,7 +1,8 @@
+import { Check, Shield, Heart, Sword } from 'lucide-react';
+
 import { useLanguage } from '@/contexts/LanguageContext';
 import { getClassById, getLocalizedSpecName, Role } from '@/data/wowClasses';
 import { cn } from '@/lib/utils';
-import { Check, Shield, Heart, Sword } from 'lucide-react';
 
 interface SpecButtonsProps {
   classId: string;

@@ -1,6 +1,7 @@
+import { Layers, Lock } from 'lucide-react';
+
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { Layers, Lock } from 'lucide-react';
 import { toneTextClass } from '@/lib/design-tokens';
 import { resolveWishLockState } from '@/lib/wishLock';
 

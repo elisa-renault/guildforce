@@ -95,14 +95,109 @@ export const PollCard = forwardRef<HTMLDivElement, PollCardProps>(({
     if (target.closest('button') || target.closest('[role="dialog"]')) {
       return;
     }
-    
+
     if (primaryAction !== 'none') {
       handlePrimaryView();
     }
   };
 
+  const renderPollActions = () => (
+    <div className="flex flex-wrap items-center gap-2 lg:justify-end" onClick={(e) => e.stopPropagation()}>
+      {poll.status === 'active' && !isGM && primaryAction === 'respond' && (
+        <Button size="sm" onClick={handleRespond}>
+          <Edit className="h-4 w-4 sm:mr-1.5" />
+          <span className="hidden sm:inline">{t.polls?.respond}</span>
+        </Button>
+      )}
+
+      {poll.status === 'active' && !isGM && primaryAction === 'results' && (
+        <Button size="sm" variant="outline" onClick={handleViewResults}>
+          <BarChart3 className="h-4 w-4 sm:mr-1.5" />
+          <span className="hidden sm:inline">{t.polls?.viewResults}</span>
+        </Button>
+      )}
+
+      {isGM && (
+        <>
+          {poll.status === 'draft' && (
+            <>
+              <Button size="sm" variant="outline" onClick={handleEdit}>
+                <Edit className="h-4 w-4 sm:mr-1.5" />
+                <span className="hidden sm:inline">{t.common.edit}</span>
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => onPublish?.(poll.id)}
+                className="bg-healer hover:bg-healer/80"
+              >
+                <Play className="h-4 w-4 sm:mr-1.5" />
+                <span className="hidden sm:inline">{t.common.publish}</span>
+              </Button>
+            </>
+          )}
+
+          {poll.status === 'active' && (
+            <>
+              <Button size="sm" variant="outline" onClick={() => setEditDialogOpen(true)}>
+                <Settings className="h-4 w-4 sm:mr-1.5" />
+                <span className="hidden sm:inline">{t.common.edit}</span>
+              </Button>
+              <Button size="sm" variant="outline" onClick={handleViewResults}>
+                <BarChart3 className="h-4 w-4 sm:mr-1.5" />
+                <span className="hidden sm:inline">{t.common.results}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onClose?.(poll.id)}
+                className="border-destructive/30 text-destructive hover:bg-destructive/10"
+              >
+                <Lock className="h-4 w-4 sm:mr-1.5" />
+                <span className="hidden sm:inline">{t.common.close}</span>
+              </Button>
+            </>
+          )}
+
+          {poll.status === 'closed' && (
+            <>
+              <Button size="sm" variant="outline" onClick={handleEditMetadata}>
+                <Settings className="h-4 w-4 sm:mr-1.5" />
+                <span className="hidden sm:inline">{t.common.edit}</span>
+              </Button>
+              <Button size="sm" variant="outline" onClick={handleViewResults}>
+                <Eye className="h-4 w-4 sm:mr-1.5" />
+                <span className="hidden sm:inline">{t.polls?.viewResults}</span>
+              </Button>
+            </>
+          )}
+
+          {/* Duplicate button - available for all statuses */}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => onDuplicate?.(poll.id)}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <Copy className="h-4 w-4" />
+          </Button>
+
+          {poll.status !== 'active' && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => onDelete?.(poll.id)}
+              className="text-destructive hover:text-destructive hover:bg-destructive/10"
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+
   return (
-    <GlowCard 
+    <GlowCard
       ref={ref}
       surface="section"
       className="cursor-pointer p-3 transition-colors hover:bg-primary/5"
@@ -169,98 +264,7 @@ export const PollCard = forwardRef<HTMLDivElement, PollCardProps>(({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 lg:justify-end" onClick={(e) => e.stopPropagation()}>
-          {poll.status === 'active' && !isGM && primaryAction === 'respond' && (
-            <Button size="sm" onClick={handleRespond}>
-              <Edit className="h-4 w-4 sm:mr-1.5" />
-              <span className="hidden sm:inline">{t.polls?.respond}</span>
-            </Button>
-          )}
-
-          {poll.status === 'active' && !isGM && primaryAction === 'results' && (
-            <Button size="sm" variant="outline" onClick={handleViewResults}>
-              <BarChart3 className="h-4 w-4 sm:mr-1.5" />
-              <span className="hidden sm:inline">{t.polls?.viewResults}</span>
-            </Button>
-          )}
-
-          {isGM && (
-            <>
-              {poll.status === 'draft' && (
-                <>
-                  <Button size="sm" variant="outline" onClick={handleEdit}>
-                    <Edit className="h-4 w-4 sm:mr-1.5" />
-                    <span className="hidden sm:inline">{t.common.edit}</span>
-                  </Button>
-                  <Button 
-                    size="sm" 
-                    onClick={() => onPublish?.(poll.id)}
-                    className="bg-healer hover:bg-healer/80"
-                  >
-                    <Play className="h-4 w-4 sm:mr-1.5" />
-                    <span className="hidden sm:inline">{t.common.publish}</span>
-                  </Button>
-                </>
-              )}
-
-              {poll.status === 'active' && (
-                <>
-                  <Button size="sm" variant="outline" onClick={() => setEditDialogOpen(true)}>
-                    <Settings className="h-4 w-4 sm:mr-1.5" />
-                    <span className="hidden sm:inline">{t.common.edit}</span>
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={handleViewResults}>
-                    <BarChart3 className="h-4 w-4 sm:mr-1.5" />
-                    <span className="hidden sm:inline">{t.common.results}</span>
-                  </Button>
-                  <Button 
-                    size="sm" 
-                    variant="outline"
-                    onClick={() => onClose?.(poll.id)}
-                    className="border-destructive/30 text-destructive hover:bg-destructive/10"
-                  >
-                    <Lock className="h-4 w-4 sm:mr-1.5" />
-                    <span className="hidden sm:inline">{t.common.close}</span>
-                  </Button>
-                </>
-              )}
-
-              {poll.status === 'closed' && (
-                <>
-                  <Button size="sm" variant="outline" onClick={handleEditMetadata}>
-                    <Settings className="h-4 w-4 sm:mr-1.5" />
-                    <span className="hidden sm:inline">{t.common.edit}</span>
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={handleViewResults}>
-                    <Eye className="h-4 w-4 sm:mr-1.5" />
-                    <span className="hidden sm:inline">{t.polls?.viewResults}</span>
-                  </Button>
-                </>
-              )}
-
-              {/* Duplicate button - available for all statuses */}
-              <Button 
-                size="sm" 
-                variant="ghost"
-                onClick={() => onDuplicate?.(poll.id)}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <Copy className="h-4 w-4" />
-              </Button>
-
-              {poll.status !== 'active' && (
-                <Button 
-                  size="sm" 
-                  variant="ghost"
-                  onClick={() => onDelete?.(poll.id)}
-                  className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              )}
-            </>
-          )}
-        </div>
+        {renderPollActions()}
       </div>
 
       <EditActivePollDialog

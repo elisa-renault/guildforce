@@ -125,6 +125,20 @@ const buildQuestion = ({
   my_response: existingQuestion?.my_response,
 });
 
+const getDemoPollMetadata = (existingPoll: GuildPoll | null | undefined, now: string) => ({
+  guild_id: existingPoll?.guild_id || 'demo-astral-vanguard',
+  created_by: existingPoll?.created_by || 'demo-officer',
+  starts_at: existingPoll?.starts_at || now,
+  created_at: existingPoll?.created_at || now,
+  results_base_audience: existingPoll?.results_base_audience || 'eligible_respondents' as const,
+  creator: existingPoll?.creator || {
+    id: 'demo-officer',
+    username: 'Nyx',
+    avatar_url: null,
+  },
+  member_count: existingPoll?.member_count || 27,
+});
+
 export const buildDemoPollFromForm = ({
   form,
   existingPoll,
@@ -167,31 +181,21 @@ export const buildDemoPollFromForm = ({
   );
 
   return {
+    ...getDemoPollMetadata(existingPoll, now),
     id: pollId,
-    guild_id: existingPoll?.guild_id || 'demo-astral-vanguard',
     roster_id: form.roster_id,
-    created_by: existingPoll?.created_by || 'demo-officer',
     title: form.title,
     description: form.description || null,
     is_anonymous: form.is_anonymous,
     allow_multiple_responses: form.allow_multiple_responses,
     status,
-    starts_at: existingPoll?.starts_at || now,
     ends_at: form.ends_at,
-    created_at: existingPoll?.created_at || now,
     updated_at: now,
-    results_base_audience: existingPoll?.results_base_audience || 'eligible_respondents',
     results_base_visibility: status === 'draft' ? 'none' : 'full',
-    creator: existingPoll?.creator || {
-      id: 'demo-officer',
-      username: 'Nyx',
-      avatar_url: null,
-    },
     roster: form.roster_id ? { id: demoRoster.id, name: demoRoster.name } : undefined,
     sections,
     questions: [...sectionQuestions, ...generalQuestions],
     response_count: status === 'draft' ? 0 : existingPoll?.response_count || 0,
-    member_count: existingPoll?.member_count || 27,
     viewer_can_respond: status === 'active',
     viewer_can_view_results: status === 'closed',
     demo_audience: '',

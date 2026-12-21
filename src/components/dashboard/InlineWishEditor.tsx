@@ -1,3 +1,10 @@
+import { Check, ChevronDown, ChevronUp, Shield, Heart, Swords, Crosshair, MessageSquare } from 'lucide-react';
+import { useState } from 'react';
+
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Textarea } from '@/components/ui/textarea';
 import { useLanguage } from '@/contexts/LanguageContext';
 import {
   wowClasses,
@@ -8,15 +15,10 @@ import {
   Role,
   Specialization,
 } from '@/data/wowClasses';
-import { WishData } from '@/types/guild';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { moveSpecOrder } from '@/lib/wishOrder';
-import { Check, ChevronDown, ChevronUp, Shield, Heart, Swords, Crosshair, MessageSquare } from 'lucide-react';
-import { useState } from 'react';
+import { WishData } from '@/types/guild';
+
 
 interface InlineWishEditorProps {
   wish: WishData;
@@ -42,7 +44,6 @@ const getSpecIcon = (spec: Specialization) => {
 
 export const InlineWishEditor = ({
   wish,
-  choiceIndex,
   onChange,
   usedClassIds = [],
   disabled = false,
@@ -82,7 +83,7 @@ export const InlineWishEditor = ({
     if (nextIndex < 0 || nextIndex >= wish.specIds.length) return;
     onChange('specIds', moveSpecOrder(wish.specIds, index, nextIndex));
   };
-  
+
   const hasSpecError = wish.classId && wish.specIds.length === 0;
 
   return (
@@ -95,8 +96,8 @@ export const InlineWishEditor = ({
             size="sm"
             className={cn(
               "h-7 w-full justify-between gap-1 text-xs font-medium",
-              selectedClass 
-                ? "border-transparent" 
+              selectedClass
+                ? "border-transparent"
                 : "border-dashed border-muted-foreground/40 text-muted-foreground bg-transparent hover:bg-muted/20"
             )}
             style={selectedClass ? {
@@ -116,17 +117,17 @@ export const InlineWishEditor = ({
             {wowClasses.map((cls) => {
               const isSelected = wish.classId === cls.id;
               const isUsed = usedClassIds.includes(cls.id);
-              
+
               if (isUsed && !isSelected) return null;
-              
+
               return (
                 <button
                   key={cls.id}
                   onClick={() => handleClassSelect(cls.id)}
                   className={cn(
                     "flex items-center gap-2 px-2 py-1.5 rounded text-xs transition-colors text-left",
-                    isSelected 
-                      ? "bg-primary/20" 
+                    isSelected
+                      ? "bg-primary/20"
                       : "hover:bg-primary/10"
                   )}
                   style={{ color: `hsl(var(--class-${cls.id}))` }}
@@ -245,7 +246,7 @@ export const InlineWishEditor = ({
                   const isSelected = wish.specIds.includes(spec.id);
                   const config = roleConfig[spec.role];
                   const Icon = getSpecIcon(spec);
-                  
+
                   return (
                     <button
                       key={spec.id}
@@ -253,8 +254,8 @@ export const InlineWishEditor = ({
                       disabled={disabled || (isSelected && wish.specIds.length <= 1)}
                       className={cn(
                         "w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs transition-colors text-left",
-                        isSelected 
-                          ? "bg-primary/20" 
+                        isSelected
+                          ? "bg-primary/20"
                           : "hover:bg-primary/10",
                         isSelected && wish.specIds.length <= 1 && "opacity-60 cursor-not-allowed"
                       )}

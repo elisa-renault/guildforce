@@ -1,17 +1,18 @@
-import { useState, useEffect } from 'react';
-import log from '@/lib/logger';
-import { supabase } from '@/integrations/supabase/client';
-import { useLanguage } from '@/contexts/LanguageContext';
-import { useToast } from '@/hooks/use-toast';
+import { format } from 'date-fns';
+import { Trash2, CheckCircle, Loader2, User, AlertTriangle } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+
 import { GlowCard } from '@/components/GlowCard';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Badge } from '@/components/ui/badge';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { format } from 'date-fns';
-import { DATE_LOCALE_BY_LANGUAGE } from '@/lib/dateLocale';
-import { Trash2, CheckCircle, Loader2, User, AlertTriangle } from 'lucide-react';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { useToast } from '@/hooks/use-toast';
 import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
+import { supabase } from '@/integrations/supabase/client';
+import { DATE_LOCALE_BY_LANGUAGE } from '@/lib/dateLocale';
+import log from '@/lib/logger';
 
 interface DeletionRequest {
   id: string;
@@ -34,7 +35,9 @@ export function DeletionRequestsManager() {
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<string | null>(null);
 
-  const fetchRequests = async () => {
+  const fetchErrorTitle = s('admin.deletion.toast.fetch_error.title');
+  const fetchErrorDescription = s('admin.deletion.toast.fetch_error.description');
+  const fetchRequests = useCallback(async () => {
     try {
       const { data, error } = await supabase
         .from('account_deletion_requests')
@@ -59,18 +62,18 @@ export function DeletionRequestsManager() {
     } catch (error) {
       log.error('Error fetching deletion requests:', error);
       toast({
-        title: s('admin.deletion.toast.fetch_error.title'),
-        description: s('admin.deletion.toast.fetch_error.description'),
+        title: fetchErrorTitle,
+        description: fetchErrorDescription,
         variant: 'destructive',
       });
     } finally {
       setLoading(false);
     }
-  };
+  }, [fetchErrorTitle, fetchErrorDescription, toast]);
 
   useEffect(() => {
     fetchRequests();
-  }, []);
+  }, [fetchRequests]);
 
   const markAsProcessed = async (requestId: string) => {
     setProcessingId(requestId);

@@ -36,49 +36,12 @@ const createInputFromDocument = (doc: GuildAtlasDocument): GuildAtlasDocumentInp
   owner_user_id: doc.owner_user_id,
 });
 
-const GuildAtlasEditor = () => {
-  const navigate = useNavigate();
-  const { regionSlug, serverSlug, guildSlug, documentId } = useParams();
-  const {
-    loading: accessLoading,
-    requiresAuth,
-    notFound,
-    guild,
-    isMember,
-    isGM,
-    hasManageRosters,
-    hasViewActivityLog,
-    hasManageVault,
-    hasViewVaultAudit,
-    hasManageAtlas,
-    hasVaultAccess,
-  } = useGuildAccessState({
-    regionSlug,
-    serverSlug,
-    guildSlug,
-  });
-
-  const canManageAtlas = isGM || hasManageAtlas;
-  const basePath = `/guild/${regionSlug}/${serverSlug}/${guildSlug}`;
-  const atlasPath = `${basePath}/atlas`;
-  const isEditing = Boolean(documentId);
-
-  const {
-    documents,
-    rosters,
-    loading: atlasLoading,
-    mutating,
-    saveDocument,
-    unpublishDocument,
-    archiveDocument,
-    restoreDocument,
-    uploadAtlasImage,
-    loadDocument,
-  } = useGuildAtlas({
-    guildId: guild?.id ?? null,
-    canManage: canManageAtlas,
-  });
-
+function useAtlasDocumentLookup(
+  documentId: string | undefined,
+  guildId: string | undefined,
+  canManageAtlas: boolean,
+  { documents, loading: atlasLoading, loadDocument }: ReturnType<typeof useGuildAtlas>,
+) {
   const listedDocument = useMemo(
     () => documentId ? documents.find((doc) => doc.id === documentId) ?? null : null,
     [documentId, documents],
@@ -89,41 +52,14 @@ const GuildAtlasEditor = () => {
   const selectedDocument = listedDocument
     ?? (loadedDocument?.id === documentId ? loadedDocument : null);
   const isDocumentLookupPending = Boolean(documentId && !selectedDocument && documentLookupLoading);
-  const [initialData, setInitialData] = useState<GuildAtlasDocumentInput>(() => createBlankInput(null));
-  const [initializedFor, setInitializedFor] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (accessLoading) return;
-
-    if (requiresAuth) {
-      navigate('/auth', { replace: true });
-      return;
-    }
-
-    if (notFound || !guild) {
-      navigate('/guilds', { replace: true });
-      return;
-    }
-
-    if (!isMember && !isGM) {
-      navigate(getGuildPath(guild.region || 'eu', guild.server, guild.name), { replace: true });
-      return;
-    }
-
-    if (!canManageAtlas) {
-      navigate(atlasPath, { replace: true });
-    }
-  }, [accessLoading, atlasPath, canManageAtlas, guild, isGM, isMember, navigate, notFound, requiresAuth]);
-
   useEffect(() => {
     setLoadedDocument(null);
     setMissingDocumentId(null);
     setDocumentLookupLoading(false);
-    setInitializedFor(null);
   }, [documentId]);
 
   useEffect(() => {
-    if (!documentId || !guild?.id || atlasLoading || !canManageAtlas) return;
+    if (!documentId || !guildId || atlasLoading || !canManageAtlas) return;
     if (listedDocument || loadedDocument?.id === documentId || missingDocumentId === documentId) return;
 
     let cancelled = false;
@@ -158,12 +94,89 @@ const GuildAtlasEditor = () => {
     atlasLoading,
     canManageAtlas,
     documentId,
-    guild?.id,
+    guildId,
     listedDocument,
     loadDocument,
     loadedDocument?.id,
     missingDocumentId,
   ]);
+
+  return { selectedDocument, missingDocumentId, isDocumentLookupPending };
+}
+
+const GuildAtlasEditor = () => {
+  const navigate = useNavigate();
+  const { regionSlug, serverSlug, guildSlug, documentId } = useParams();
+  const {
+    loading: accessLoading,
+    requiresAuth,
+    notFound,
+    guild,
+    isMember,
+    isGM,
+    hasManageRosters,
+    hasViewActivityLog,
+    hasManageVault,
+    hasViewVaultAudit,
+    hasManageAtlas,
+    hasVaultAccess,
+  } = useGuildAccessState({
+    regionSlug,
+    serverSlug,
+    guildSlug,
+  });
+
+  const canManageAtlas = isGM || hasManageAtlas;
+  const basePath = `/guild/${regionSlug}/${serverSlug}/${guildSlug}`;
+  const atlasPath = `${basePath}/atlas`;
+  const isEditing = Boolean(documentId);
+
+  const atlas = useGuildAtlas({
+    guildId: guild?.id ?? null,
+    canManage: canManageAtlas,
+  });
+  const {
+    rosters,
+    loading: atlasLoading,
+    mutating,
+    saveDocument,
+    unpublishDocument,
+    archiveDocument,
+    restoreDocument,
+    uploadAtlasImage,
+  } = atlas;
+
+  const { selectedDocument, missingDocumentId, isDocumentLookupPending } =
+    useAtlasDocumentLookup(documentId, guild?.id, canManageAtlas, atlas);
+  const [initialData, setInitialData] = useState<GuildAtlasDocumentInput>(() => createBlankInput(null));
+  const [initializedFor, setInitializedFor] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (accessLoading) return;
+
+    if (requiresAuth) {
+      navigate('/auth', { replace: true });
+      return;
+    }
+
+    if (notFound || !guild) {
+      navigate('/guilds', { replace: true });
+      return;
+    }
+
+    if (!isMember && !isGM) {
+      navigate(getGuildPath(guild.region || 'eu', guild.server, guild.name), { replace: true });
+      return;
+    }
+
+    if (!canManageAtlas) {
+      navigate(atlasPath, { replace: true });
+    }
+  }, [accessLoading, atlasPath, canManageAtlas, guild, isGM, isMember, navigate, notFound, requiresAuth]);
+
+  useEffect(() => {
+    setInitializedFor(null);
+  }, [documentId]);
 
   useEffect(() => {
     if (accessLoading || atlasLoading || isDocumentLookupPending || !canManageAtlas) return;
@@ -231,6 +244,11 @@ const GuildAtlasEditor = () => {
   }
 
   const selectedStatus = selectedDocument?.status ?? initialData.status;
+  const documentActions = selectedDocument ? {
+    onUnpublish: () => unpublishDocument(selectedDocument),
+    onArchive: () => archiveDocument(selectedDocument),
+    onRestore: () => restoreDocument(selectedDocument),
+  } : {};
 
   return (
     <GuildWorkspaceShell
@@ -238,7 +256,7 @@ const GuildAtlasEditor = () => {
       guildId={guild.id}
       basePath={basePath}
       isGM={isGM}
-      hasSettingsPermission={isGM || hasManageRosters || hasViewActivityLog || hasManageVault || hasViewVaultAudit}
+      hasSettingsPermission={[isGM, hasManageRosters, hasViewActivityLog, hasManageVault, hasViewVaultAudit].some(Boolean)}
       hasVaultAccess={hasVaultAccess}
       activeTab="atlas"
     >
@@ -253,9 +271,7 @@ const GuildAtlasEditor = () => {
         onBack={() => navigate(atlasPath)}
         onSave={handleSave}
         onPublish={handlePublish}
-        onUnpublish={selectedDocument ? () => unpublishDocument(selectedDocument) : undefined}
-        onArchive={selectedDocument ? () => archiveDocument(selectedDocument) : undefined}
-        onRestore={selectedDocument ? () => restoreDocument(selectedDocument) : undefined}
+        {...documentActions}
         uploadImage={uploadAtlasImage}
       />
     </GuildWorkspaceShell>

@@ -1,16 +1,17 @@
+import { User, ArrowLeft, Loader2, Calendar } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { supabase } from '@/integrations/supabase/client';
-import { useLanguage } from '@/contexts/LanguageContext';
+
 import { CosmicBackground } from '@/components/CosmicBackground';
-import { GlowCard } from '@/components/GlowCard';
 import { CosmicButton } from '@/components/CosmicButton';
+import { GlowCard } from '@/components/GlowCard';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { User, ArrowLeft, Loader2, Calendar } from 'lucide-react';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { useBattletagVisibility } from '@/hooks/useBattletagVisibility';
-import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
 import { formatDateLocalized, interpolateMessage } from '@/i18n/format';
+import { resolveSemanticMessage, type SemanticKey } from '@/i18n/semantic';
+import { supabase } from '@/integrations/supabase/client';
 
 interface PublicProfileData {
   id: string;

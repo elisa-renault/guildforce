@@ -64,6 +64,30 @@ const Overview = () => {
     // Wait for admin check to complete
     if (adminLoading) return;
 
+    const fetchMemberStats = async (foundGuildId: string, defaultRosterForStats: RosterData | null) => {
+      // Get mini stats
+      const { data: membersData } = await supabase
+        .from('guild_members')
+        .select('status')
+        .eq('guild_id', foundGuildId);
+
+      if (membersData) {
+        setTotalMembers(membersData.length);
+        if (defaultRosterForStats?.activeSeasonId) {
+          const { count: seasonConfirmedCount } = await supabase
+            .from('guild_season_member_intents')
+            .select('user_id', { count: 'exact', head: true })
+            .eq('guild_id', foundGuildId)
+            .eq('roster_id', defaultRosterForStats.id)
+            .eq('season_id', defaultRosterForStats.activeSeasonId)
+            .eq('commitment_status', 'confirmed');
+          setConfirmedMembers(seasonConfirmedCount || 0);
+        } else {
+          setConfirmedMembers(membersData.filter(m => m.status === 'confirmed').length);
+        }
+      }
+    };
+
     const fetchData = async () => {
       const matchedGuild = await findGuildByRouteSlugs({
         supabase,
@@ -148,14 +172,11 @@ const Overview = () => {
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle();
-        setDefaultRoster({
-          ...rostersData,
-          activeSeasonId: activeSeason?.id || null,
-        });
         defaultRosterForStats = {
           ...rostersData,
           activeSeasonId: activeSeason?.id || null,
         };
+        setDefaultRoster(defaultRosterForStats);
 
         if (!activeSeason) {
           setMyWishes([]);
@@ -202,28 +223,7 @@ const Overview = () => {
         defaultRosterForStats = rostersData;
       }
 
-      // Get mini stats
-      const { data: membersData } = await supabase
-        .from('guild_members')
-        .select('status')
-        .eq('guild_id', foundGuildId);
-
-      if (membersData) {
-        setTotalMembers(membersData.length);
-        if (defaultRosterForStats?.activeSeasonId) {
-          const { count: seasonConfirmedCount } = await supabase
-            .from('guild_season_member_intents')
-            .select('user_id', { count: 'exact', head: true })
-            .eq('guild_id', foundGuildId)
-            .eq('roster_id', defaultRosterForStats.id)
-            .eq('season_id', defaultRosterForStats.activeSeasonId)
-            .eq('commitment_status', 'confirmed');
-          setConfirmedMembers(seasonConfirmedCount || 0);
-        } else {
-          setConfirmedMembers(membersData.filter(m => m.status === 'confirmed').length);
-        }
-      }
-
+      await fetchMemberStats(foundGuildId, defaultRosterForStats);
       setLoading(false);
     };
 
