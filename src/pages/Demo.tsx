@@ -478,7 +478,7 @@ const Demo = () => {
     }
 
     const nextSection =
-      settingsSectionParam && settingsSectionParam !== 'vault' && demoSettingsSections.includes(settingsSectionParam)
+      settingsSectionParam && demoSettingsSections.includes(settingsSectionParam)
         ? settingsSectionParam
         : demoSettingsSections[0] || 'profile';
 
@@ -1886,13 +1886,13 @@ const demoPollEditorAccessConfig: ResultsAccessConfig = {
 
 const demoPollEditorRespondentRules: RespondentAccessRule[] = [];
 
-const getDemoPollEditorMembers = () =>
-  demoRosterMembers
-    .filter((member) => member.user_id && member.username)
-    .map((member) => ({
-      user_id: member.user_id,
-      username: member.username,
-    }));
+const getDemoGuildMembers = () => {
+  const profiles = new Map<string, DemoSettingsMember>();
+  for (const { profile } of demoRosterMembers) {
+    if (profile) profiles.set(profile.id, { user_id: profile.id, username: profile.username });
+  }
+  return Array.from(profiles.values());
+};
 
 const getDemoPollEditorRanks = () =>
   Array.from(
@@ -1983,7 +1983,7 @@ const DemoPollEditor = ({
       isActivePoll={Boolean(isActivePoll)}
       isMetadataOnly={isMetadataOnly}
       rosters={demoRosters.map((roster) => ({ id: roster.id, name: roster.name }))}
-      members={getDemoPollEditorMembers()}
+      members={getDemoGuildMembers()}
       ranks={getDemoPollEditorRanks()}
       initialData={poll ? demoPollToFormData(poll) : undefined}
       initialAccessConfig={demoPollEditorAccessConfig}
@@ -2795,7 +2795,8 @@ const DemoMembers = ({ onFakeAction }: { onFakeAction: () => void }) => {
               tabIndex={member.profile ? 0 : undefined}
               onClick={() => handleLinkedProfileAction(member)}
               onKeyDown={(event) => {
-                if (!member.profile || (event.key !== 'Enter' && event.key !== ' ')) return;
+                if (event.target !== event.currentTarget || !member.profile) return;
+                if (event.key !== 'Enter' && event.key !== ' ') return;
                 event.preventDefault();
                 handleLinkedProfileAction(member);
               }}
@@ -2915,7 +2916,8 @@ const DemoMembers = ({ onFakeAction }: { onFakeAction: () => void }) => {
                   )}
                   onClick={() => handleLinkedProfileAction(member)}
                   onKeyDown={(event) => {
-                    if (!member.profile || (event.key !== 'Enter' && event.key !== ' ')) return;
+                    if (event.target !== event.currentTarget || !member.profile) return;
+                    if (event.key !== 'Enter' && event.key !== ' ') return;
                     event.preventDefault();
                     handleLinkedProfileAction(member);
                   }}
@@ -3062,6 +3064,8 @@ const DEMO_PERMISSION_TYPES: PermissionType[] = [
   'manage_atlas',
 ];
 
+type DemoRosterManagerProps = Parameters<typeof RosterManagerSurface>[0];
+
 const DemoSettings = ({
   activeSection,
   visibleSections,
@@ -3070,10 +3074,10 @@ const DemoSettings = ({
 }: DemoSettingsProps) => {
   const { t, language } = useLanguage();
   const [officerRank, setOfficerRank] = useState(DEMO_OFFICER_RANK_THRESHOLD);
-  const [localRosters, setLocalRosters] = useState(() =>
+  const [localRosters, setLocalRosters] = useState<DemoRosterManagerProps['rosters']>(() =>
     demoRosters.map((roster) => ({
       ...roster,
-      description: roster.id === demoRoster.id ? demoAnalyticsMetadata.description : null,
+      description: null,
       access_rules: [
         {
           id: `${roster.id}-officers`,
@@ -3091,16 +3095,7 @@ const DemoSettings = ({
         .sort((left, right) => left.rank_index - right.rank_index),
     [],
   );
-  const guildMembers = useMemo(
-    () =>
-      demoRosterMembers
-        .filter((member) => member.profile)
-        .map((member) => ({
-          user_id: member.profile?.id || member.id,
-          username: member.profile?.username || member.character_name,
-        })),
-    [],
-  );
+  const guildMembers = useMemo(getDemoGuildMembers, []);
   const [localPermissions, setLocalPermissions] = useState<PermissionRule[]>(() =>
     DEMO_PERMISSION_TYPES.flatMap((permissionType, index) => {
       const rules: PermissionRule[] = [
@@ -3125,16 +3120,7 @@ const DemoSettings = ({
     }),
   );
 
-  const handleCreateRoster = (input: {
-    name: string;
-    description: string | null;
-    accessRules: Array<{
-      access_type: 'user' | 'rank';
-      user_id?: string;
-      min_rank_index?: number;
-      max_rank_index?: number;
-    }>;
-  }) => {
+  const handleCreateRoster: DemoRosterManagerProps['onCreateRoster'] = (input) => {
     const index = localRosters.length + 1;
     setLocalRosters((current) => [
       ...current,
@@ -3142,9 +3128,6 @@ const DemoSettings = ({
         id: `demo-settings-roster-${index}`,
         name: input.name,
         is_default: false,
-        hasAccess: true,
-        wishes_locked: false,
-        wishes_lock_at: null,
         description: input.description,
         access_rules: input.accessRules.map((rule, ruleIndex) => ({
           id: `demo-settings-roster-${index}-rule-${ruleIndex}`,
@@ -3155,19 +3138,7 @@ const DemoSettings = ({
     onFakeAction();
   };
 
-  const handleUpdateRosterFromSurface = (
-    rosterId: string,
-    input: {
-      name: string;
-      description: string | null;
-      accessRules: Array<{
-        access_type: 'user' | 'rank';
-        user_id?: string;
-        min_rank_index?: number;
-        max_rank_index?: number;
-      }>;
-    },
-  ) => {
+  const handleUpdateRosterFromSurface: DemoRosterManagerProps['onUpdateRoster'] = (rosterId, input) => {
     setLocalRosters((current) =>
       current.map((roster) =>
         roster.id === rosterId
@@ -3222,7 +3193,7 @@ const DemoSettings = ({
         );
       case 'rosters':
         return (
-          <DemoSettingsRostersSection
+          <RosterManagerSurface
             rosters={localRosters}
             ranks={rankEntries}
             members={guildMembers}
@@ -3359,42 +3330,6 @@ const DemoSettingsPermissionsSection = ({
         onSave={onSave}
       />
     </GlowCard>
-  );
-};
-
-const DemoSettingsRostersSection = ({
-  rosters,
-  ranks,
-  members,
-  onCreateRoster,
-  onUpdateRoster,
-  onDeleteRoster,
-}: {
-  rosters: Array<(typeof demoRosters)[number] & {
-    description?: string | null;
-    access_rules: Array<{
-      id: string;
-      access_type: 'user' | 'rank';
-      user_id?: string;
-      min_rank_index?: number;
-      max_rank_index?: number;
-    }>;
-  }>;
-  ranks: DemoSettingsRank[];
-  members: DemoSettingsMember[];
-  onCreateRoster: Parameters<typeof RosterManagerSurface>[0]['onCreateRoster'];
-  onUpdateRoster: Parameters<typeof RosterManagerSurface>[0]['onUpdateRoster'];
-  onDeleteRoster: (rosterId: string) => void;
-}) => {
-  return (
-    <RosterManagerSurface
-      rosters={rosters}
-      ranks={ranks}
-      members={members}
-      onCreateRoster={onCreateRoster}
-      onUpdateRoster={onUpdateRoster}
-      onDeleteRoster={onDeleteRoster}
-    />
   );
 };
 

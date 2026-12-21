@@ -49,9 +49,17 @@ const demoUsers = [
   'Ember',
 ];
 
-const createdAt = '2026-06-27T18:30:00.000Z';
-const activeEndsAt = '2026-07-05T20:00:00.000Z';
-const closedAt = '2026-06-24T21:00:00.000Z';
+// Keep one timeline for the session, including when a language change rebuilds the polls.
+const sessionStart = new Date();
+const pollDate = (days: number, hour: number, minute = 0) => {
+  const date = new Date(sessionStart);
+  date.setUTCDate(date.getUTCDate() + days);
+  date.setUTCHours(hour, minute, 0, 0);
+  return date.toISOString();
+};
+const createdAt = pollDate(-3, 18, 30);
+const activeEndsAt = pollDate(5, 20);
+const closedAt = pollDate(-1, 21);
 
 const section = (
   pollId: string,

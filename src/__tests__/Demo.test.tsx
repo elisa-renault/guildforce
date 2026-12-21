@@ -1,9 +1,9 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { demoRosterMembers } from '@/demo/demoMembers';
-import { DEMO_ACTIVE_POLL_ID, DEMO_CLOSED_POLL_ID } from '@/demo/demoPolls';
+import { buildDemoPolls, DEMO_ACTIVE_POLL_ID, DEMO_CLOSED_POLL_ID } from '@/demo/demoPolls';
 import { demoAnalyticsMetadata, demoMembers } from '@/demo/demoRoster';
 import { translationsEn } from '@/i18n/translations.en';
 import { buildCompositionCoverage } from '@/lib/compositionAnalytics';
@@ -24,11 +24,10 @@ vi.mock('react-router-dom', async () => {
   };
 });
 
+// Match the provider's stable dictionary while the language is unchanged.
+const englishLanguage = { language: 'en', t: { ...translationsEn, lang: 'en' } };
 vi.mock('@/contexts/LanguageContext', () => ({
-  useLanguage: () => ({
-    language: 'en',
-    t: { ...translationsEn, lang: 'en' },
-  }),
+  useLanguage: () => englishLanguage,
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
@@ -103,12 +102,13 @@ describe('Demo page', () => {
     );
 
     expect(screen.getAllByText(/Astral Vanguard/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Midnight Mythic Team').length).toBeGreaterThan(0);
+    expect(screen.getByText('27 Members')).toBeInTheDocument();
     expect(screen.getByText('Welcome, Nyx')).toBeInTheDocument();
     expect(screen.getByText('My Status')).toBeInTheDocument();
     expect(screen.getByText('My Wishes')).toBeInTheDocument();
     expect(screen.getByText('Guild Overview')).toBeInTheDocument();
     expect(screen.getByText('Active Poll')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Midnight launch availability check' })).toBeInTheDocument();
     expect(screen.getByText('Quick Access')).toBeInTheDocument();
     expect(screen.queryByText('Demo mode')).not.toBeInTheDocument();
     expect(screen.queryByText('Create my guild workspace')).not.toBeInTheDocument();
@@ -253,6 +253,23 @@ describe('Demo page', () => {
     expect(supabaseRpcMock).not.toHaveBeenCalled();
   });
 
+  it('keeps the active poll open for the session and the closed poll in the past', () => {
+    const polls = buildDemoPolls(translationsEn);
+    const active = polls.find((poll) => poll.id === DEMO_ACTIVE_POLL_ID);
+    const closed = polls.find((poll) => poll.id === DEMO_CLOSED_POLL_ID);
+    const now = new Date().toISOString();
+    expect(active?.starts_at < now && now < active?.ends_at).toBe(true);
+    expect(closed?.starts_at < closed?.ends_at && closed?.ends_at < now).toBe(true);
+    expect(buildDemoPolls(translationsEn).find((poll) => poll.id === DEMO_ACTIVE_POLL_ID)?.ends_at)
+      .toBe(active?.ends_at);
+    expect(active).toMatchObject({ status: 'active', response_count: 23, member_count: 27 });
+    expect(active?.questions).toHaveLength(4);
+    expect(active?.sections).toHaveLength(2);
+    expect(polls.find((poll) => poll.status === 'draft')?.demo_result_summary)
+      .toBe('Draft preview only. It has not been published to members.');
+    expect(closed?.demo_result_summary).toMatch(/Members favor roster upgrades first/i);
+  });
+
   it('renders the demo polls workspace with realistic local poll cards', () => {
     render(
       <MemoryRouter initialEntries={['/demo/polls']}>
@@ -264,17 +281,19 @@ describe('Demo page', () => {
     expect(screen.getByRole('tab', { name: /Drafts \(1\)/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Closed \(1\)/i })).toBeInTheDocument();
     expect(screen.getByText('Midnight launch availability check')).toBeInTheDocument();
-    expect(screen.getByText('23/27 responded')).toBeInTheDocument();
-    expect(screen.getByText('4 questions')).toBeInTheDocument();
-    expect(screen.getByText('2 sections')).toBeInTheDocument();
+    expect(screen.getByText('23 responses')).toBeInTheDocument();
+    expect(screen.getByText('Midnight Mythic Team')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
 
     selectTab(/Drafts \(1\)/i);
     expect(screen.getByText('Trial feedback prep')).toBeInTheDocument();
-    expect(screen.getByText('Draft preview only. It has not been published to members.')).toBeInTheDocument();
+    expect(screen.getByText('Officer-only draft for collecting structured notes before trial reviews go live.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeInTheDocument();
 
     selectTab(/Closed \(1\)/i);
     expect(screen.getByText('Loot, attendance, and bench policy review')).toBeInTheDocument();
-    expect(screen.getByText(/Members favor roster upgrades first/i)).toBeInTheDocument();
+    expect(screen.getByText('Closed anonymous survey used by officers to tune policy before progression starts.')).toBeInTheDocument();
+    expect(screen.getByText('21 responses')).toBeInTheDocument();
     expect(supabaseFromMock).not.toHaveBeenCalled();
     expect(supabaseRpcMock).not.toHaveBeenCalled();
   });
@@ -286,7 +305,7 @@ describe('Demo page', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Open poll/i }));
+    fireEvent.click(screen.getByRole('heading', { name: 'Midnight launch availability check' }));
     expect(navigateMock).toHaveBeenCalledWith(`/demo/poll/${DEMO_ACTIVE_POLL_ID}`);
 
     selectTab(/Closed \(1\)/i);
@@ -296,7 +315,7 @@ describe('Demo page', () => {
     expect(supabaseRpcMock).not.toHaveBeenCalled();
   });
 
-  it('renders and submits a local demo poll response without Supabase reads', () => {
+  it('renders and submits a local demo poll response without Supabase reads', async () => {
     render(
       <MemoryRouter initialEntries={[`/demo/poll/${DEMO_ACTIVE_POLL_ID}`]}>
         <Demo />
@@ -308,11 +327,11 @@ describe('Demo page', () => {
     fireEvent.click(screen.getByLabelText('Normal clear'));
     fireEvent.click(screen.getByRole('button', { name: /Submit my responses/i }));
 
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith(`/demo/poll/${DEMO_ACTIVE_POLL_ID}/results`));
     expect(toastMock).toHaveBeenCalledWith({
       title: 'Demo response saved',
       description: 'Your answers were stored locally for this demo session.',
     });
-    expect(navigateMock).toHaveBeenCalledWith(`/demo/poll/${DEMO_ACTIVE_POLL_ID}/results`);
     expect(supabaseFromMock).not.toHaveBeenCalled();
     expect(supabaseRpcMock).not.toHaveBeenCalled();
   });
@@ -567,17 +586,25 @@ describe('Demo page', () => {
     expect(screen.queryByText('Thornwall')).not.toBeInTheDocument();
   });
 
-  it('shows demo guidance when a member action is simulated', async () => {
+  it.each(['pointer', 'keyboard'])('shows demo guidance for a member action opened by %s', async (input) => {
     render(
       <MemoryRouter initialEntries={['/demo/members']}>
         <Demo />
       </MemoryRouter>,
     );
 
-    fireEvent.pointerDown(screen.getAllByLabelText('Actions')[0], { button: 0, ctrlKey: false });
-    fireEvent.keyDown(screen.getAllByLabelText('Actions')[0], { key: 'Enter', code: 'Enter' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Main/i }));
+    const actions = screen.getAllByLabelText('Actions')[0];
+    if (input === 'pointer') {
+      fireEvent.pointerDown(actions, { button: 0, ctrlKey: false });
+    } else {
+      fireEvent.keyDown(actions, { key: 'Enter', code: 'Enter' });
+    }
 
+    const main = await screen.findByRole('menuitem', { name: 'Main' });
+    expect(toastMock).not.toHaveBeenCalled();
+    fireEvent.click(main);
+
+    expect(toastMock).toHaveBeenCalledTimes(1);
     expect(toastMock).toHaveBeenCalledWith({
       title: 'Demo action',
       description: 'The demo does not let you test these actions. Sign in with Battle.net to use Guildforce with your guild!',

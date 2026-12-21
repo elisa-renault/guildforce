@@ -230,7 +230,7 @@ export const closeDemoPoll = (polls: DemoGuildPoll[], pollId: string) =>
 export const deleteDemoPoll = (polls: DemoGuildPoll[], pollId: string) =>
   polls.filter((poll) => poll.id !== pollId);
 
-export const duplicateDemoPoll = (polls: DemoGuildPoll[], pollId: string) => {
+export const duplicateDemoPoll = (polls: DemoGuildPoll[], pollId: string): DemoGuildPoll[] => {
   const source = polls.find((poll) => poll.id === pollId);
   if (!source) return polls;
 
