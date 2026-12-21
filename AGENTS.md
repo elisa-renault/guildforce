@@ -275,7 +275,7 @@ Supabase references:
 - Manual migration runbook: `MIGRATION_SUPABASE.md`
 
 Deployment reference:
-- `.github/workflows/deploy.yml` deploys on push to `main` via rsync, then `npm ci && npm run build`, then reloads Nginx.
+- `.github/workflows/deploy.yml` runs the schema checks, quick checks, TypeScript and full verification on `main` and `codex/**`. Only `main` produces the static site archive. Publishing to the live host is a separate step documented in README.md.
 
 ## Core Principles
 

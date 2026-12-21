@@ -85,13 +85,12 @@ npm run test
 
 ## Deployment
 
-Deployment runs through GitHub Actions via `.github/workflows/deploy.yml`:
+GitHub Actions runs `npm run verify:quick`, `npm run typecheck` and `npm run verify:full` on pushes to `main` and `codex/**`. A successful run on `main` packages the site, the runtime configuration generator and the npm manifests. Publishing is separate from the GitHub workflow.
 
-- Trigger: push to `main` (or manual dispatch).
-- Syncs repository content to the VPS using `rsync`.
-- Runs `npm ci` and `npm run build` on the server.
-- The build regenerates `dist/env.js` from server env values (`.env` and process env) for runtime Supabase and PostHog config.
-- Reloads Nginx service.
+1. Verify the commit and the archive with `sha256sum -c guildforce.sha256`. Extract it into an empty staging directory outside the web root.
+2. From that directory, run `node scripts/generate-runtime-env.mjs` with the host's runtime configuration. Check the Supabase and PostHog settings without printing them. Keep the environment file outside `dist/`.
+3. Keep the previous release and its hashed assets for open tabs. Switch the staged `dist/` into the active Nginx document root atomically. Keep the checked-out sources and npm manifests in sync with the deployed commit.
+4. Verify the homepage, runtime configuration, static assets and demo over HTTPS. On failure, switch back to the previous release and repeat the checks. No Nginx reload is needed for a static file change.
 
 ## Security Notes
 

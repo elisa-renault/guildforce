@@ -9,6 +9,7 @@
     "build": "vite build && node scripts/generate-runtime-env.mjs",
     "build:dev": "vite build --mode development && node scripts/generate-runtime-env.mjs",
     "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "preview": "vite preview",
     "test": "vitest",
     "e2e:install": "playwright install chromium",
