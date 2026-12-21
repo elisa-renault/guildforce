@@ -1,3 +1,24 @@
+/** Only explicit ranks can grant or revoke a guild role. An alt can be missing from the roster. */
+export function mergeGuildMasterStatus(previous: boolean | null | undefined, rank: number): boolean | null {
+  if (previous === true || rank === 0) return true;
+  if (previous === null || !Number.isInteger(rank) || rank < 0 || rank >= 99) return null;
+  return false;
+}
+
+type CharacterIdentity = { name: string; realm_slug: string };
+
+/** Match the database conflict key exactly before considering any previous ID obsolete. */
+export function verifiedCharacterRows<T extends CharacterIdentity & { id: string }>(
+  requested: CharacterIdentity[], persisted: T[],
+): T[] | null {
+  if (!requested.length) return null;
+  const key = (row: CharacterIdentity) => JSON.stringify([row.name, row.realm_slug]);
+  const wanted = new Set(requested.map(key));
+  const rows = persisted.filter(row => row.id && wanted.has(key(row)));
+  if (rows.length !== requested.length || new Set(rows.map(key)).size !== requested.length) return null;
+  return rows;
+}
+
 export interface GuildRealmFieldsInput {
   realmName?: string | null;
   realmSlug?: string | null;

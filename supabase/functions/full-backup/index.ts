@@ -140,7 +140,6 @@ Deno.serve(async (req) => {
           controller.enqueue(encoder.encode(`-- ====================\n`));
 
           let offset = 0;
-          // eslint-disable-next-line no-constant-condition
           while (true) {
             const { data: rows, error } = await supabaseAdmin
               .from(tableName)

@@ -1,4 +1,6 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+import type { Database } from '../../../src/integrations/supabase/types.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -174,6 +176,50 @@ function isAuthorizedSyncRequest(req: Request): boolean {
   );
 }
 
+async function syncSpell(supabase: SupabaseClient<Database>, spellId: number) {
+  const record: Database['public']['Tables']['wow_spells']['Insert'] = { spell_id: spellId, updated_at: new Date().toISOString() };
+  let hasAnyLocale = false;
+
+  for (const localeConfig of localeConfigs) {
+    const token = await getClientCredentialsToken(localeConfig.region);
+    if (!token) {
+      console.error(`No client token for ${localeConfig.region}, spell ${spellId}`);
+      continue;
+    }
+
+    const apiUrl = BATTLENET_API_URLS[localeConfig.region];
+    const url =
+      `${apiUrl}/data/wow/spell/${spellId}?namespace=${localeConfig.namespace}&locale=${localeConfig.locale}`;
+
+    const response = await fetchWithRetry(url, {
+      headers: { 'Authorization': `Bearer ${token}` },
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error(`Spell ${spellId} (${localeConfig.locale}) failed: ${response.status}`, errorText.slice(0, 200));
+      continue;
+    }
+
+    const data = await response.json();
+    record[localeConfig.nameKey] = data?.name || null;
+    record[localeConfig.descriptionKey] = data?.description || null;
+    hasAnyLocale = true;
+  }
+
+  if (!hasAnyLocale) return false;
+
+  const { error: upsertError } = await supabase
+    .from('wow_spells')
+    .upsert(record, { onConflict: 'spell_id' });
+
+  if (upsertError) {
+    console.error(`Upsert failed for spell ${spellId}:`, upsertError);
+    return false;
+  }
+  return true;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -203,7 +249,7 @@ Deno.serve(async (req) => {
       .map((id: unknown) => Number(id))
       .filter((id: number) => Number.isInteger(id) && id > 0);
 
-    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
     if (spellIds.length === 0) {
       const { data: effectRows, error: effectsError } = await supabase
@@ -270,52 +316,8 @@ Deno.serve(async (req) => {
     const failed: number[] = [];
 
     for (const spellId of idsToSync) {
-      const record: Record<string, unknown> = { spell_id: spellId, updated_at: new Date().toISOString() };
-      let hasAnyLocale = false;
-
-      for (const localeConfig of localeConfigs) {
-        const token = await getClientCredentialsToken(localeConfig.region);
-        if (!token) {
-          console.error(`No client token for ${localeConfig.region}, spell ${spellId}`);
-          continue;
-        }
-
-        const apiUrl = BATTLENET_API_URLS[localeConfig.region];
-        const url =
-          `${apiUrl}/data/wow/spell/${spellId}?namespace=${localeConfig.namespace}&locale=${localeConfig.locale}`;
-
-        const response = await fetchWithRetry(url, {
-          headers: { 'Authorization': `Bearer ${token}` },
-        });
-
-        if (!response.ok) {
-          const errorText = await response.text();
-          console.error(`Spell ${spellId} (${localeConfig.locale}) failed: ${response.status}`, errorText.slice(0, 200));
-          continue;
-        }
-
-        const data = await response.json();
-        record[localeConfig.nameKey] = data?.name || null;
-        record[localeConfig.descriptionKey] = data?.description || null;
-        hasAnyLocale = true;
-      }
-
-      if (!hasAnyLocale) {
-        failed.push(spellId);
-        continue;
-      }
-
-      const { error: upsertError } = await supabase
-        .from('wow_spells')
-        .upsert(record, { onConflict: 'spell_id' });
-
-      if (upsertError) {
-        console.error(`Upsert failed for spell ${spellId}:`, upsertError);
-        failed.push(spellId);
-        continue;
-      }
-
-      synced.push(spellId);
+      if (await syncSpell(supabase, spellId)) synced.push(spellId);
+      else failed.push(spellId);
     }
 
     return new Response(

@@ -3,6 +3,14 @@ project_id = "guildforce"
 [functions.battlenet-auth]
 verify_jwt = false
 
+# These handlers validate the bearer token with auth.getUser and check the
+# admin role before reading data. Keep the existing gateway settings.
+[functions.export-users]
+verify_jwt = false
+
+[functions.full-backup]
+verify_jwt = false
+
 [functions.admin-impersonation]
 verify_jwt = false
 

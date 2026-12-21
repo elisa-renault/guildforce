@@ -82,13 +82,12 @@ Deno.serve(async (req) => {
   try {
     // Get client IP for rate limiting
     const clientIP = getClientIP(req);
-    console.log(`Bug report submission from IP: ${clientIP.substring(0, 8)}***`);
 
     // Check rate limit
     const rateLimit = checkRateLimit(clientIP);
     
     if (!rateLimit.allowed) {
-      console.log(`Rate limit exceeded for IP: ${clientIP.substring(0, 8)}***`);
+      console.warn(`Rate limit exceeded for IP: ${clientIP.substring(0, 8)}***`);
       return new Response(
         JSON.stringify({ 
           error: 'Too many bug reports submitted. Please try again later.',
@@ -188,7 +187,6 @@ Deno.serve(async (req) => {
       );
     }
 
-    console.log(`Bug report created: ${data.id}`);
 
     return new Response(
       JSON.stringify({ 

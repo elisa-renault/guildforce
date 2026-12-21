@@ -1,4 +1,6 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+import type { Database, Json } from '../../../src/integrations/supabase/types.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -8,7 +10,7 @@ const corsHeaders = {
 type SecretKind = 'credential' | 'token' | 'note' | 'recovery_code';
 type SecretCapability = 'metadata' | 'reveal' | 'manage' | 'audit';
 type AccessType = 'user' | 'rank';
-type AdminClient = ReturnType<typeof createClient>;
+type AdminClient = SupabaseClient<Database>;
 
 type GuildSecretPayload =
   | { username: string; password: string }
@@ -58,7 +60,7 @@ function getEnv(name: string): string {
   return value;
 }
 
-function decodeBase64(value: string): Uint8Array {
+function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
   const decoded = atob(value);
   return Uint8Array.from(decoded, (char) => char.charCodeAt(0));
 }
@@ -68,7 +70,7 @@ function encodeBase64(bytes: Uint8Array): string {
 }
 
 async function importEncryptionKey(rawKey: string): Promise<CryptoKey> {
-  let keyBytes: Uint8Array;
+  let keyBytes: Uint8Array<ArrayBuffer>;
 
   try {
     keyBytes = decodeBase64(rawKey);
@@ -371,7 +373,7 @@ async function logAuditEvent(
   secretId: string,
   actorUserId: string | null,
   actionType: string,
-  actionContext: Record<string, unknown> = {},
+  actionContext: Record<string, Json | undefined> = {},
 ) {
   const { error } = await supabaseAdmin
     .from('guild_secret_audit_events')
@@ -391,7 +393,7 @@ async function logGuildActivity(
   guildId: string,
   userId: string,
   actionType: string,
-  actionDetails: Record<string, unknown>,
+  actionDetails: Record<string, Json | undefined>,
 ) {
   await supabaseAdmin.rpc('log_guild_activity', {
     p_guild_id: guildId,
@@ -507,6 +509,23 @@ async function createSecret(
   }
 }
 
+function buildSecretUpdates(userId: string, metadataInput: unknown) {
+  const updates: Database['public']['Tables']['guild_secrets']['Update'] = { updated_by: userId };
+  if (!metadataInput || typeof metadataInput !== 'object') return updates;
+
+  const metadata = metadataInput as SecretMetadataInput;
+  if (typeof metadata.label === 'string') updates.label = metadata.label.trim();
+  if (typeof metadata.service_name === 'string') updates.service_name = metadata.service_name.trim();
+  for (const key of ['illustration_url', 'service_url', 'login_identifier_hint', 'description'] as const) {
+    const value = metadata[key];
+    if (typeof value === 'string' || value === null) {
+      updates[key] = value ? value.trim() : null;
+    }
+  }
+  if (typeof metadata.requires_reason === 'boolean') updates.requires_reason = metadata.requires_reason;
+  return updates;
+}
+
 async function updateSecret(
   supabaseAdmin: AdminClient,
   userId: string,
@@ -530,28 +549,7 @@ async function updateSecret(
   const secret = await getSecretRow(supabaseAdmin, secretId);
   if (!secret) return jsonResponse({ error: 'Not found' }, 404);
 
-  const updates: Record<string, unknown> = { updated_by: userId };
-  const metadataInput = body.metadata;
-  if (metadataInput && typeof metadataInput === 'object') {
-    const metadata = metadataInput as SecretMetadataInput;
-    if (typeof metadata.label === 'string') updates.label = metadata.label.trim();
-    if (typeof metadata.service_name === 'string') updates.service_name = metadata.service_name.trim();
-    if (typeof metadata.illustration_url === 'string' || metadata.illustration_url === null) {
-      updates.illustration_url = metadata.illustration_url ? metadata.illustration_url.trim() : null;
-    }
-    if (typeof metadata.service_url === 'string' || metadata.service_url === null) {
-      updates.service_url = metadata.service_url ? metadata.service_url.trim() : null;
-    }
-    if (typeof metadata.login_identifier_hint === 'string' || metadata.login_identifier_hint === null) {
-      updates.login_identifier_hint = metadata.login_identifier_hint ? metadata.login_identifier_hint.trim() : null;
-    }
-    if (typeof metadata.description === 'string' || metadata.description === null) {
-      updates.description = metadata.description ? metadata.description.trim() : null;
-    }
-    if (typeof metadata.requires_reason === 'boolean') {
-      updates.requires_reason = metadata.requires_reason;
-    }
-  }
+  const updates = buildSecretUpdates(userId, body.metadata);
 
   const { error: updateError } = await supabaseAdmin
     .from('guild_secrets')
@@ -634,7 +632,7 @@ async function rotateSecret(
   userId: string,
   encryptionKey: CryptoKey,
   keyVersion: string,
-  body: Record<string, unknown>,
+  body: Record<string, unknown> & { expires_at?: string | null },
 ) {
   const secretId = typeof body.secret_id === 'string' ? body.secret_id : '';
   if (!secretId) return jsonResponse({ error: 'Missing secret_id' }, 400);
@@ -783,7 +781,7 @@ Deno.serve(async (req) => {
     const MASTER_KEY = getEnv('GUILD_VAULT_MASTER_KEY_CURRENT');
     const KEY_VERSION = getEnv('GUILD_VAULT_MASTER_KEY_VERSION');
 
-    const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    const supabaseAdmin = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
     const encryptionKey = await importEncryptionKey(MASTER_KEY);
 
     const { data: userData, error: userError } = await supabaseAdmin.auth.getUser(token);

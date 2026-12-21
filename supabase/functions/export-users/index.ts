@@ -109,7 +109,6 @@ Deno.serve(async (req) => {
         const PER_PAGE = 1000;
         let page = 1;
 
-        // eslint-disable-next-line no-constant-condition
         while (true) {
           const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage: PER_PAGE });
           if (error) throw error;

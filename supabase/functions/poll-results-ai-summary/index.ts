@@ -1,5 +1,6 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
+import type { Database } from '../../../src/integrations/supabase/types.ts';
 import {
   POLL_AI_SUMMARY_MAX_KEYWORDS,
   POLL_AI_SUMMARY_MAX_POLARITY_CLUSTERS,
@@ -82,7 +83,7 @@ const SUMMARY_SCHEMA = {
 
 type Action = 'get' | 'generate';
 type SummaryStatus = typeof READY_STATUS | typeof INSUFFICIENT_DATA_STATUS | typeof UNAVAILABLE_STATUS;
-type AdminClient = ReturnType<typeof createClient>;
+type AdminClient = SupabaseClient<Database>;
 
 interface RequestBody {
   action?: Action;
@@ -426,6 +427,11 @@ const upsertSummaryCache = async (
     .upsert(
       {
         ...payload,
+        summary_payload: payload.summary_payload && {
+          ...payload.summary_payload,
+          themes: payload.summary_payload.themes.map((facet) => ({ ...facet })),
+          polarity_clusters: payload.summary_payload.polarity_clusters.map((facet) => ({ ...facet })),
+        },
         generated_at: new Date().toISOString(),
       },
       {
@@ -442,7 +448,7 @@ const requireUser = async (req: Request) => {
     return { error: jsonResponse({ error: 'Unauthorized' }, 401), userId: null as string | null, supabaseAdmin: null as AdminClient | null };
   }
 
-  const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  const supabaseAdmin = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
   const { data, error } = await supabaseAdmin.auth.getUser(token);
   if (error || !data?.user) {
     return { error: jsonResponse({ error: 'Unauthorized' }, 401), userId: null as string | null, supabaseAdmin };
@@ -534,6 +540,129 @@ const buildResponseEntry = (
   };
 };
 
+async function buildPollSummaries(
+  supabaseAdmin: AdminClient,
+  pollId: string,
+  userId: string,
+  locale: string,
+  action: Action,
+) {
+  const questions = await getVisibleTextQuestions(supabaseAdmin, pollId, userId);
+  const questionIds = questions.map((question) => question.id);
+  const responsesByQuestion = await getQuestionResponses(supabaseAdmin, questionIds);
+  const existingCache = await getSummaryCache(supabaseAdmin, questionIds, locale);
+
+  const summaries: PollQuestionAiSummary[] = [];
+
+  for (const question of questions) {
+    const responses = responsesByQuestion.get(question.id) || [];
+    const normalizedComments = normalizePollAiComments(responses);
+    const comments = normalizedComments.map((comment) => comment.value);
+    const sourceHash = await sha256Hex(buildPollAiSummarySourceSignature(normalizedComments));
+    const cacheRow = existingCache.get(question.id) || null;
+
+    if (action === 'get') {
+      summaries.push(buildResponseEntry(question.id, comments.length, comments, cacheRow, sourceHash));
+      continue;
+    }
+
+    if (comments.length < POLL_AI_SUMMARY_MIN_COMMENTS) {
+      await upsertSummaryCache(supabaseAdmin, {
+        poll_id: pollId,
+        question_id: question.id,
+        locale,
+        model_name: OPENAI_MODEL,
+        prompt_version: POLL_AI_SUMMARY_PROMPT_VERSION,
+        source_hash: sourceHash,
+        status: INSUFFICIENT_DATA_STATUS,
+        comment_count: comments.length,
+        summary_payload: null,
+        generated_by: userId,
+      });
+
+      summaries.push({
+        question_id: question.id,
+        status: INSUFFICIENT_DATA_STATUS,
+        comment_count: comments.length,
+        generated_at: new Date().toISOString(),
+      });
+      continue;
+    }
+
+    if (cacheRow && cacheRow.source_hash === sourceHash && cacheRow.status === READY_STATUS) {
+      const summary = normalizePollQuestionAiSummaryContent(cacheRow.summary_payload, comments);
+      if (summary) {
+        summaries.push({
+          question_id: question.id,
+          status: READY_STATUS,
+          comment_count: comments.length,
+          generated_at: cacheRow.generated_at,
+          summary,
+        });
+        continue;
+      }
+    }
+
+    try {
+      const summary = await summarizeQuestionComments(question.question_text, locale, comments);
+      const normalizedSummary: PollQuestionAiSummaryContent = {
+        headline: summary.headline,
+        themes: dedupeFacets(summary.themes, POLL_AI_SUMMARY_MAX_THEMES),
+        polarity_clusters: dedupeFacets(summary.polarity_clusters, POLL_AI_SUMMARY_MAX_POLARITY_CLUSTERS),
+        keywords: mergeUniqueKeywords(summary.keywords, comments),
+      };
+
+      await upsertSummaryCache(supabaseAdmin, {
+        poll_id: pollId,
+        question_id: question.id,
+        locale,
+        model_name: OPENAI_MODEL,
+        prompt_version: POLL_AI_SUMMARY_PROMPT_VERSION,
+        source_hash: sourceHash,
+        status: READY_STATUS,
+        comment_count: comments.length,
+        summary_payload: normalizedSummary,
+        generated_by: userId,
+      });
+
+      summaries.push({
+        question_id: question.id,
+        status: READY_STATUS,
+        comment_count: comments.length,
+        generated_at: new Date().toISOString(),
+        summary: normalizedSummary,
+      });
+    } catch (error) {
+      console.error('Poll AI summary generation failed', {
+        questionId: question.id,
+        locale,
+        error: error instanceof Error ? truncate(error.message) : 'Unknown error',
+      });
+
+      await upsertSummaryCache(supabaseAdmin, {
+        poll_id: pollId,
+        question_id: question.id,
+        locale,
+        model_name: OPENAI_MODEL,
+        prompt_version: POLL_AI_SUMMARY_PROMPT_VERSION,
+        source_hash: sourceHash,
+        status: UNAVAILABLE_STATUS,
+        comment_count: comments.length,
+        summary_payload: null,
+        generated_by: userId,
+      });
+
+      summaries.push({
+        question_id: question.id,
+        status: UNAVAILABLE_STATUS,
+        comment_count: comments.length,
+        generated_at: new Date().toISOString(),
+      });
+    }
+  }
+  return summaries;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -575,120 +704,7 @@ Deno.serve(async (req) => {
       }
     }
 
-    const questions = await getVisibleTextQuestions(supabaseAdmin, pollId, userId);
-    const questionIds = questions.map((question) => question.id);
-    const responsesByQuestion = await getQuestionResponses(supabaseAdmin, questionIds);
-    const existingCache = await getSummaryCache(supabaseAdmin, questionIds, locale);
-
-    const summaries: PollQuestionAiSummary[] = [];
-
-    for (const question of questions) {
-      const responses = responsesByQuestion.get(question.id) || [];
-      const normalizedComments = normalizePollAiComments(responses);
-      const comments = normalizedComments.map((comment) => comment.value);
-      const sourceHash = await sha256Hex(buildPollAiSummarySourceSignature(normalizedComments));
-      const cacheRow = existingCache.get(question.id) || null;
-
-      if (action === 'get') {
-        summaries.push(buildResponseEntry(question.id, comments.length, comments, cacheRow, sourceHash));
-        continue;
-      }
-
-      if (comments.length < POLL_AI_SUMMARY_MIN_COMMENTS) {
-        await upsertSummaryCache(supabaseAdmin, {
-          poll_id: pollId,
-          question_id: question.id,
-          locale,
-          model_name: OPENAI_MODEL,
-          prompt_version: POLL_AI_SUMMARY_PROMPT_VERSION,
-          source_hash: sourceHash,
-          status: INSUFFICIENT_DATA_STATUS,
-          comment_count: comments.length,
-          summary_payload: null,
-          generated_by: userId,
-        });
-
-        summaries.push({
-          question_id: question.id,
-          status: INSUFFICIENT_DATA_STATUS,
-          comment_count: comments.length,
-          generated_at: new Date().toISOString(),
-        });
-        continue;
-      }
-
-      if (cacheRow && cacheRow.source_hash === sourceHash && cacheRow.status === READY_STATUS) {
-        const summary = normalizePollQuestionAiSummaryContent(cacheRow.summary_payload, comments);
-        if (summary) {
-          summaries.push({
-            question_id: question.id,
-            status: READY_STATUS,
-            comment_count: comments.length,
-            generated_at: cacheRow.generated_at,
-            summary,
-          });
-          continue;
-        }
-      }
-
-      try {
-        const summary = await summarizeQuestionComments(question.question_text, locale, comments);
-        const normalizedSummary: PollQuestionAiSummaryContent = {
-          headline: summary.headline,
-          themes: dedupeFacets(summary.themes, POLL_AI_SUMMARY_MAX_THEMES),
-          polarity_clusters: dedupeFacets(summary.polarity_clusters, POLL_AI_SUMMARY_MAX_POLARITY_CLUSTERS),
-          keywords: mergeUniqueKeywords(summary.keywords, comments),
-        };
-
-        await upsertSummaryCache(supabaseAdmin, {
-          poll_id: pollId,
-          question_id: question.id,
-          locale,
-          model_name: OPENAI_MODEL,
-          prompt_version: POLL_AI_SUMMARY_PROMPT_VERSION,
-          source_hash: sourceHash,
-          status: READY_STATUS,
-          comment_count: comments.length,
-          summary_payload: normalizedSummary,
-          generated_by: userId,
-        });
-
-        summaries.push({
-          question_id: question.id,
-          status: READY_STATUS,
-          comment_count: comments.length,
-          generated_at: new Date().toISOString(),
-          summary: normalizedSummary,
-        });
-      } catch (error) {
-        console.error('Poll AI summary generation failed', {
-          questionId: question.id,
-          locale,
-          error: error instanceof Error ? truncate(error.message) : 'Unknown error',
-        });
-
-        await upsertSummaryCache(supabaseAdmin, {
-          poll_id: pollId,
-          question_id: question.id,
-          locale,
-          model_name: OPENAI_MODEL,
-          prompt_version: POLL_AI_SUMMARY_PROMPT_VERSION,
-          source_hash: sourceHash,
-          status: UNAVAILABLE_STATUS,
-          comment_count: comments.length,
-          summary_payload: null,
-          generated_by: userId,
-        });
-
-        summaries.push({
-          question_id: question.id,
-          status: UNAVAILABLE_STATUS,
-          comment_count: comments.length,
-          generated_at: new Date().toISOString(),
-        });
-      }
-    }
-
+    const summaries = await buildPollSummaries(supabaseAdmin, pollId, userId, locale, action);
     return jsonResponse({ summaries });
   } catch (error) {
     console.error('poll-results-ai-summary error', error);

@@ -4,14 +4,35 @@ import {
   buildBattleNetRealmSlugCandidates,
   buildGuildDiscoveryKey,
   mergeGuildDiscoverySources,
+  mergeGuildMasterStatus,
   normalizeRealmKey,
   resolveGuildRealmFields,
   shouldRepairGuildServerDisplay,
   toBattleNetRealmSlug,
   toNormalizedRealmSlug,
+  verifiedCharacterRows,
 } from '@/lib/guildDiscovery';
 
 describe('guildDiscovery', () => {
+  it('distinguishes an unknown guild rank from a confirmed demotion across characters', () => {
+    expect(mergeGuildMasterStatus(undefined, 99)).toBeNull();
+    expect(mergeGuildMasterStatus(null, 3)).toBeNull();
+    expect(mergeGuildMasterStatus(false, 99)).toBeNull();
+    expect(mergeGuildMasterStatus(true, 99)).toBe(true);
+    expect(mergeGuildMasterStatus(null, 0)).toBe(true);
+    expect(mergeGuildMasterStatus(undefined, 3)).toBe(false);
+  });
+
+  it('requires every selected character to be saved before removing obsolete IDs', () => {
+    const main = { name: 'Ama', realm_slug: 'a', id: 'one' };
+    const alt = { ...main, realm_slug: 'b', id: 'two' };
+    const old = { ...main, name: 'Former', id: 'old' };
+    expect(verifiedCharacterRows([main, alt], [main, old])).toBeNull();
+    expect(verifiedCharacterRows([main, alt], [main, main])).toBeNull();
+    expect(verifiedCharacterRows([], [main])).toBeNull();
+    expect(verifiedCharacterRows([main, alt], [main, alt, old])).toEqual([main, alt]);
+  });
+
   it('treats straight and curly apostrophes as the same realm key', () => {
     expect(normalizeRealmKey("Pozzo dell'Eternità")).toBe(normalizeRealmKey('Pozzo dell’Eternità'));
     expect(toNormalizedRealmSlug("Pozzo dell'Eternità")).toBe('pozzo-delleternita');

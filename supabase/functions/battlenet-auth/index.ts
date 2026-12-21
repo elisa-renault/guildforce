@@ -1,11 +1,14 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
 import type { Database, Json } from '../../../src/integrations/supabase/types.ts';
 import {
   buildBattleNetRealmSlugCandidates,
+  mergeGuildMasterStatus,
   normalizeRealmKey,
   resolveGuildRealmFields,
   shouldRepairGuildServerDisplay,
   toNormalizedRealmSlug,
+  verifiedCharacterRows,
 } from '../../../src/lib/guildDiscovery.ts';
 
 const corsHeaders = {
@@ -74,23 +77,15 @@ function getValidRegion(region: string | null | undefined): BattleNetRegion {
 
 const DEFAULT_LANGUAGE = 'en';
 
+const preferredLanguages = new Map([
+  ['fr', 'fr'], ['de', 'de'], ['es', 'es'], ['pt', 'pt-BR'], ['it', 'it'],
+  ['ru', 'ru'], ['ko', 'ko'], ['zh', 'zh-CN'], ['en', 'en'],
+]);
+
 function normalizePreferredLanguage(candidate: unknown): string {
   if (typeof candidate !== 'string') return DEFAULT_LANGUAGE;
-
-  const normalized = candidate.trim().replace(/_/g, '-').toLowerCase();
-  if (!normalized) return DEFAULT_LANGUAGE;
-
-  if (normalized === 'fr' || normalized.startsWith('fr-')) return 'fr';
-  if (normalized === 'de' || normalized.startsWith('de-')) return 'de';
-  if (normalized === 'es' || normalized.startsWith('es-')) return 'es';
-  if (normalized === 'pt' || normalized.startsWith('pt-')) return 'pt-BR';
-  if (normalized === 'it' || normalized.startsWith('it-')) return 'it';
-  if (normalized === 'ru' || normalized.startsWith('ru-')) return 'ru';
-  if (normalized === 'ko' || normalized.startsWith('ko-')) return 'ko';
-  if (normalized === 'zh' || normalized.startsWith('zh-')) return 'zh-CN';
-  if (normalized === 'en' || normalized.startsWith('en-')) return 'en';
-
-  return DEFAULT_LANGUAGE;
+  const [language] = candidate.trim().toLowerCase().split(/[-_]/, 1);
+  return preferredLanguages.get(language) ?? DEFAULT_LANGUAGE;
 }
 
 // ============================================================================
@@ -117,12 +112,12 @@ const LOG_PRIORITIES: Record<LogLevel, number> = {
  */
 function sanitizePII(value: string | undefined, type: 'battletag' | 'name' | 'id' | 'email' = 'name'): string {
   if (!value) return '[empty]';
-  
+
   // In debug mode, show full values
   if (LOG_LEVEL === 'debug') {
     return value;
   }
-  
+
   // In production, mask sensitive parts
   switch (type) {
     case 'battletag':
@@ -138,21 +133,24 @@ function sanitizePII(value: string | undefined, type: 'battletag' | 'name' | 'id
   }
 }
 
-/**
- * Conditional logger that respects LOG_LEVEL environment variable.
- * PII is automatically sanitized in non-debug modes.
- */
+const logEncoder = new TextEncoder();
+
+function writeDiagnostic(level: 'debug' | 'info', message: string, args: unknown[]) {
+  if (LOG_PRIORITIES[LOG_LEVEL as LogLevel] <= LOG_PRIORITIES[level]) {
+    const prefix = '[' + level.toUpperCase() + '] ' + message;
+    try {
+      const details = args.map((value) => typeof value === 'string' ? value : Deno.inspect(value));
+      Deno.stdout.writeSync(logEncoder.encode([prefix, ...details].join(' ') + '\n'));
+    } catch {
+      // A worker without stdout must still be able to complete a sync.
+      console.warn(prefix, ...args);
+    }
+  }
+}
+
 const log = {
-  debug: (message: string, ...args: unknown[]) => {
-    if (LOG_PRIORITIES[LOG_LEVEL as LogLevel] <= LOG_PRIORITIES.debug) {
-      console.log(`[DEBUG] ${message}`, ...args);
-    }
-  },
-  info: (message: string, ...args: unknown[]) => {
-    if (LOG_PRIORITIES[LOG_LEVEL as LogLevel] <= LOG_PRIORITIES.info) {
-      console.log(`[INFO] ${message}`, ...args);
-    }
-  },
+  debug: (message: string, ...args: unknown[]) => writeDiagnostic('debug', message, args),
+  info: (message: string, ...args: unknown[]) => writeDiagnostic('info', message, args),
   warn: (message: string) => {
     if (LOG_PRIORITIES[LOG_LEVEL as LogLevel] <= LOG_PRIORITIES.info) {
       console.warn(`[WARN] ${message}`);
@@ -534,7 +532,7 @@ interface GuildInfo {
   serverSlug: string;
   faction: string;
   region: BattleNetRegion;
-  isGM: boolean;
+  isGM: boolean | null;
 }
 
 // ============================================================================
@@ -554,12 +552,12 @@ interface RetryConfig {
 /**
  * Wraps a fetch call with exponential backoff retry logic.
  * Useful for handling transient Blizzard API failures.
- * 
+ *
  * @param fetchFn - Async function that performs the fetch
  * @param config - Retry configuration
  * @returns Response from successful fetch or last failed attempt
  */
-async function retryWithBackoff<T>(
+async function retryWithBackoff(
   fetchFn: () => Promise<Response>,
   config: RetryConfig = {}
 ): Promise<Response> {
@@ -592,7 +590,7 @@ async function retryWithBackoff<T>(
     } catch (error) {
       // Network error - retry
       log.error(`Blizzard API network error on attempt ${attempt}/${maxAttempts}:`, error);
-      
+
       if (attempt < maxAttempts) {
         await new Promise(resolve => setTimeout(resolve, delay));
         delay *= multiplier;
@@ -635,7 +633,7 @@ const ALL_REGIONS: BattleNetRegion[] = ['eu', 'us', 'kr', 'tw'];
  * Fetches WoW profile with automatic region fallback.
  * If the preferred region fails with 403/404, tries other regions.
  * This helps users who selected the wrong region during OAuth.
- * 
+ *
  * @param accessToken - Battle.net OAuth access token
  * @param preferredRegion - The region the user originally selected
  * @returns Result with profile data and working region, or error details
@@ -645,22 +643,22 @@ async function fetchWowProfileWithRegionFallback(
   preferredRegion: BattleNetRegion
 ): Promise<WowProfileFetchResult> {
   const attemptedRegions: BattleNetRegion[] = [];
-  
+
   // Try preferred region first, then others
   const regionsToTry = [
     preferredRegion,
     ...ALL_REGIONS.filter(r => r !== preferredRegion)
   ];
-  
+
   for (const region of regionsToTry) {
     attemptedRegions.push(region);
-    
+
     const apiUrl = BATTLENET_API_URLS[region];
     const namespace = BATTLENET_NAMESPACES[region];
     const locale = BATTLENET_LOCALES[region];
-    
+
     log.info(`Trying WoW profile fetch for region: ${region.toUpperCase()}`);
-    
+
     try {
       // Use retryWithBackoff for transient Blizzard API failures
       const wowProfileResponse = await retryWithBackoff(
@@ -674,16 +672,16 @@ async function fetchWowProfileWithRegionFallback(
         ),
         { maxAttempts: 3, initialDelayMs: 1000, multiplier: 2 }
       );
-      
+
       if (wowProfileResponse.ok) {
         const profile: WoWProfile = await wowProfileResponse.json();
-        
+
         // Check if profile has actual content (wow_accounts with characters)
         if (profile.wow_accounts && profile.wow_accounts.length > 0) {
           const hasCharacters = profile.wow_accounts.some(
             (acc) => acc.characters && acc.characters.length > 0
           );
-          
+
           if (hasCharacters) {
             log.info(`✓ Found WoW profile with characters on region: ${region.toUpperCase()}`);
             if (region !== preferredRegion) {
@@ -696,7 +694,7 @@ async function fetchWowProfileWithRegionFallback(
         } else {
           log.debug(`Region ${region.toUpperCase()}: empty or missing wow_accounts`);
         }
-        
+
         // If this is the preferred region and it returned OK (just no chars),
         // store the empty profile but continue trying other regions
         if (region === preferredRegion && profile) {
@@ -706,11 +704,11 @@ async function fetchWowProfileWithRegionFallback(
       } else {
         const status = wowProfileResponse.status;
         const errorText = await wowProfileResponse.text().catch(() => 'Unable to read body');
-        
+
         log.info(
           `Region ${region.toUpperCase()} failed: ${status} - ${errorText.slice(0, 200)}`
         );
-        
+
         // 401 = invalid token, no point trying other regions
         if (status === 401) {
           return {
@@ -722,7 +720,7 @@ async function fetchWowProfileWithRegionFallback(
             },
           };
         }
-        
+
         // 403/404 = try next region
         // Other errors = try next region too
       }
@@ -730,7 +728,7 @@ async function fetchWowProfileWithRegionFallback(
       log.error(`Region ${region.toUpperCase()} fetch error:`, err);
     }
   }
-  
+
   // No region worked - return error with details
   return {
     success: false,
@@ -753,7 +751,7 @@ const clientTokenCache = new Map<BattleNetRegion, { token: string; expiresAt: nu
  * Gets a client credentials token for the Game Data API.
  * This token allows access to public game data without user OAuth.
  * Tokens are cached in memory for efficiency.
- * 
+ *
  * @param region - Battle.net region
  * @returns Access token for Game Data API calls
  */
@@ -786,7 +784,7 @@ async function getClientCredentialsToken(region: BattleNetRegion): Promise<strin
     }
 
     const tokenData: TokenResponse = await tokenResponse.json();
-    
+
     // Cache the token (expires_in is in seconds, subtract 5min buffer)
     const expiresAt = Date.now() + (tokenData.expires_in - 300) * 1000;
     clientTokenCache.set(region, { token: tokenData.access_token, expiresAt });
@@ -797,25 +795,6 @@ async function getClientCredentialsToken(region: BattleNetRegion): Promise<strin
     log.error('Error getting client credentials token:', error);
     return null;
   }
-}
-
-/**
- * Fetches guild roster using Game Data API (public data, no user auth required).
- * Uses client credentials token instead of user OAuth token.
- * 
- * @param region - Battle.net region
- * @param realmSlug - Guild realm slug
- * @param guildName - Guild name
- * @returns Roster data or null if failed
- */
-async function fetchPublicGuildRoster(
-  region: BattleNetRegion,
-  realmSlug: string,
-  guildName: string,
-  realmName?: string
-): Promise<PublicGuildRoster | null> {
-  const { data } = await fetchPublicGuildRosterWithDiagnostics(region, realmSlug, guildName, realmName);
-  return data;
 }
 
 interface PublicGuildMember {
@@ -862,6 +841,32 @@ function isRosterUnavailableDiagnostics(args: {
   return attempts.every((attempt) => attempt.status === 404);
 }
 
+async function findConnectedRealmSlugs(
+  realmSlugCandidates: string[],
+  apiUrl: string,
+  locale: string,
+  region: BattleNetRegion,
+  clientToken: string,
+) {
+  const connectedRealmSlugSet = new Set<string>();
+  for (const candidateRealmSlug of realmSlugCandidates) {
+    const resolvedRealmSlugs = await resolveConnectedRealmSlugs({
+      apiUrl,
+      locale,
+      region,
+      realmSlug: candidateRealmSlug,
+      accessToken: clientToken,
+    });
+
+    resolvedRealmSlugs.forEach((resolvedRealmSlug) => {
+      if (resolvedRealmSlug) {
+        connectedRealmSlugSet.add(resolvedRealmSlug);
+      }
+    });
+  }
+  return Array.from(connectedRealmSlugSet);
+}
+
 async function fetchPublicGuildRosterWithDiagnostics(
   region: BattleNetRegion,
   realmSlug: string,
@@ -905,7 +910,7 @@ async function fetchPublicGuildRosterWithDiagnostics(
       for (const { slug: guildSlug, type: slugType } of slugsToTry) {
         for (const namespace of namespacesToTry) {
           const rosterUrl = `${apiUrl}/data/wow/guild/${tryServerSlug}/${encodeURIComponent(guildSlug)}/roster?namespace=${namespace}&locale=${locale}`;
-        
+
           if (isTargetedGuild) {
             log.info(`[TARGETED] Trying ${guildName}: realm=${tryServerSlug} slugType=${slugType}, slug="${guildSlug}", url=${rosterUrl}`);
           } else {
@@ -1003,25 +1008,7 @@ async function fetchPublicGuildRosterWithDiagnostics(
     const lastStatus = attempts.at(-1)?.status ?? null;
     let connectedRealmSlugs: string[] = [];
     if (lastStatus === 404) {
-      const connectedRealmSlugSet = new Set<string>();
-      for (const candidateRealmSlug of realmSlugCandidates) {
-        const resolvedRealmSlugs = await resolveConnectedRealmSlugs({
-          apiUrl,
-          locale,
-          region,
-          realmSlug: candidateRealmSlug,
-          accessToken: clientToken,
-        });
-
-        resolvedRealmSlugs.forEach((resolvedRealmSlug) => {
-          if (resolvedRealmSlug) {
-            connectedRealmSlugSet.add(resolvedRealmSlug);
-          }
-        });
-      }
-
-      connectedRealmSlugs = Array.from(connectedRealmSlugSet);
-
+      connectedRealmSlugs = await findConnectedRealmSlugs(realmSlugCandidates, apiUrl, locale, region, clientToken);
       for (const altRealmSlug of connectedRealmSlugs) {
         if (!altRealmSlug || realmSlugCandidates.includes(altRealmSlug)) continue;
         const altData = await tryFetchForRealmSlug(altRealmSlug);
@@ -1130,183 +1117,241 @@ async function resolveConnectedRealmSlugs(args: {
 // MAIN REQUEST HANDLER
 // ============================================================================
 
-Deno.serve(async (req) => {
-  // Handle CORS preflight requests
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
+async function handleDiagnostic(req: Request): Promise<Response> {
+  const payload = await req.json().catch(() => null);
+  const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+  await recordAuthDiagnostic(supabase, {
+    flowId: typeof payload?.flowId === 'string' ? payload.flowId : null,
+    userId: typeof payload?.userId === 'string' ? payload.userId : null,
+    step: typeof payload?.step === 'string' ? payload.step : 'client_diagnostic',
+    status: ['ok', 'warning', 'error'].includes(payload?.status) ? payload.status : 'warning',
+    browser: typeof payload?.browser === 'string' ? payload.browser : getRequestBrowser(req),
+    urlPath: typeof payload?.urlPath === 'string' ? payload.urlPath : null,
+    errorMessage: typeof payload?.errorMessage === 'string' ? payload.errorMessage : null,
+    metadata: payload?.metadata && typeof payload.metadata === 'object' ? payload.metadata : {},
+  });
+
+  return new Response(JSON.stringify({ ok: true }), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+async function handleAuthUrl(req: Request): Promise<Response> {
+  const { redirectUri, state, mode, region: requestedRegion, flowId } = await req.json();
+  const region = getValidRegion(requestedRegion);
+  const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+  await recordAuthDiagnostic(supabase, {
+    flowId,
+    step: 'auth_url_received',
+    status: 'ok',
+    browser: getRequestBrowser(req),
+    urlPath: '/functions/v1/battlenet-auth/auth-url',
+    metadata: { mode, region, hasRedirectUri: Boolean(redirectUri) },
+  });
+
+  const authUrl = new URL(`${BATTLENET_OAUTH_URL}/authorize`);
+  authUrl.searchParams.set('client_id', BATTLENET_CLIENT_ID);
+  authUrl.searchParams.set('redirect_uri', redirectUri);
+  authUrl.searchParams.set('response_type', 'code');
+  authUrl.searchParams.set('scope', 'wow.profile openid offline_access');
+  authUrl.searchParams.set('prompt', 'consent');
+  authUrl.searchParams.set('state', JSON.stringify({ state, mode, region, flowId }));
+
+  log.debug(`Generated auth URL for redirect (region: ${region})`);
+
+  return new Response(JSON.stringify({ authUrl: authUrl.toString() }), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+async function exchangeLoginCode(
+  supabase: ServiceClient,
+  code: string,
+  redirectUri: string,
+  region: BattleNetRegion,
+  flowId?: string,
+) {
+  // Exchange code for token
+  await recordAuthDiagnostic(supabase, {
+    flowId,
+    step: 'token_exchange_start',
+    status: 'ok',
+    metadata: { region },
+  });
+
+  const tokenResponse = await fetch(`${BATTLENET_OAUTH_URL}/token`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Authorization': `Basic ${btoa(`${BATTLENET_CLIENT_ID}:${BATTLENET_CLIENT_SECRET}`)}`,
+    },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: redirectUri,
+    }),
+  });
+
+  if (!tokenResponse.ok) {
+    const errorText = await tokenResponse.text();
+    log.error('Token exchange failed:', errorText);
+    await recordAuthDiagnostic(supabase, {
+      flowId,
+      step: 'token_exchange_error',
+      status: 'error',
+      errorMessage: errorText,
+      metadata: { status: tokenResponse.status, region },
+    });
+    return new Response(JSON.stringify({ error: 'Authentication failed. Please try again.' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
   }
 
-  const url = new URL(req.url);
-  const path = url.pathname.split('/').pop();
+  const tokenData: TokenResponse = await tokenResponse.json();
+  log.info(`Token obtained successfully, scope: ${tokenData.scope}`);
+  await recordAuthDiagnostic(supabase, {
+    flowId,
+    step: 'token_exchange_success',
+    status: 'ok',
+    metadata: { region, scope: tokenData.scope, expiresIn: tokenData.expires_in },
+  });
 
-  try {
-    if (path === 'diagnostic' && req.method === 'POST') {
-      const payload = await req.json().catch(() => null);
-      const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  // Get user info (BattleTag)
+  const userInfoResponse = await fetch(`${BATTLENET_OAUTH_URL}/userinfo`, {
+    headers: {
+      'Authorization': `Bearer ${tokenData.access_token}`,
+    },
+  });
 
-      await recordAuthDiagnostic(supabase, {
-        flowId: typeof payload?.flowId === 'string' ? payload.flowId : null,
-        userId: typeof payload?.userId === 'string' ? payload.userId : null,
-        step: typeof payload?.step === 'string' ? payload.step : 'client_diagnostic',
-        status: ['ok', 'warning', 'error'].includes(payload?.status) ? payload.status : 'warning',
-        browser: typeof payload?.browser === 'string' ? payload.browser : getRequestBrowser(req),
-        urlPath: typeof payload?.urlPath === 'string' ? payload.urlPath : null,
-        errorMessage: typeof payload?.errorMessage === 'string' ? payload.errorMessage : null,
-        metadata: payload?.metadata && typeof payload.metadata === 'object' ? payload.metadata : {},
-      });
+  if (!userInfoResponse.ok) {
+    log.error('Failed to get user info');
+    await recordAuthDiagnostic(supabase, {
+      flowId,
+      step: 'userinfo_error',
+      status: 'error',
+      errorMessage: 'Failed to get user info',
+      metadata: { status: userInfoResponse.status },
+    });
+    return new Response(JSON.stringify({ error: 'Failed to get user info' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
 
-      return new Response(JSON.stringify({ ok: true }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+  const userInfo: UserInfo = await userInfoResponse.json();
+  log.info(`Got BattleTag: ${sanitizePII(userInfo.battletag, 'battletag')}`);
+  await recordAuthDiagnostic(supabase, {
+    flowId,
+    step: 'userinfo_success',
+    status: 'ok',
+    metadata: { hasBattletag: Boolean(userInfo.battletag) },
+  });
+  return { tokenData, userInfo };
+}
+
+async function resolveLoginIdentity(
+  supabase: ServiceClient,
+  userInfo: UserInfo,
+  defaultLanguage: string,
+  flowId?: string,
+) {
+  // Battle.net "technical" email used for accounts created via BNet-first flow
+  const bnetEmail = `bnet_${userInfo.id}@battlenet.local`;
+  const battlenetIdStr = String(userInfo.id);
+
+  // Check if a user with this Battle.net ID already exists in profiles
+  const { data: existingProfile } = await supabase
+    .from('profiles')
+    .select('id')
+    .eq('battlenet_id', battlenetIdStr)
+    .maybeSingle();
+
+  let userId: string;
+  let isNewUser = false;
+  let userEmail: string = bnetEmail; // Email to use for magic link
+  const ensureAuthUserForProfile = async (profileId: string): Promise<string> => {
+    const { data: authUser } = await supabase.auth.admin.getUserById(profileId);
+    if (authUser?.user) {
+      userEmail = authUser.user.email || bnetEmail;
+      log.info(`Using existing auth user for profile: ${sanitizePII(profileId, 'id')}`);
+      return profileId;
     }
 
-    // Generate OAuth URL for frontend to redirect to
-    if (path === 'auth-url' && req.method === 'POST') {
-      const { redirectUri, state, mode, region: requestedRegion, flowId } = await req.json();
-      const region = getValidRegion(requestedRegion);
-      const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    const password = generateSecurePassword();
+    const { data: newUser, error: createError } = await supabase.auth.admin.createUser({
+      email: bnetEmail,
+      password,
+      email_confirm: true,
+      user_metadata: {
+        name: userInfo.battletag,
+        full_name: userInfo.battletag,
+        username: userInfo.battletag.split('#')[0],
+        preferred_language: defaultLanguage,
+        battlenet_id: battlenetIdStr,
+      },
+    });
 
+    if (createError || !newUser.user) {
+      log.error('Failed to create user:', createError);
       await recordAuthDiagnostic(supabase, {
         flowId,
-        step: 'auth_url_received',
-        status: 'ok',
-        browser: getRequestBrowser(req),
-        urlPath: '/functions/v1/battlenet-auth/auth-url',
-        metadata: { mode, region, hasRedirectUri: Boolean(redirectUri) },
+        step: 'supabase_user_error',
+        status: 'error',
+        errorMessage: createError?.message || 'Failed to create user',
       });
-      
-      const authUrl = new URL(`${BATTLENET_OAUTH_URL}/authorize`);
-      authUrl.searchParams.set('client_id', BATTLENET_CLIENT_ID);
-      authUrl.searchParams.set('redirect_uri', redirectUri);
-      authUrl.searchParams.set('response_type', 'code');
-      authUrl.searchParams.set('scope', 'wow.profile openid offline_access');
-      authUrl.searchParams.set('prompt', 'consent');
-      authUrl.searchParams.set('state', JSON.stringify({ state, mode, region, flowId }));
-
-      log.debug(`Generated auth URL for redirect (region: ${region})`);
-
-      return new Response(JSON.stringify({ authUrl: authUrl.toString() }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      throw new Error('Failed to create user');
     }
 
-    // Handle Battle.net login/signup (no existing Supabase session)
-    if (path === 'login' && req.method === 'POST') {
-      const { code, redirectUri, region: requestedRegion, browserLanguage, flowId } = await req.json();
-      const region = getValidRegion(requestedRegion);
-      const defaultLanguage = normalizePreferredLanguage(browserLanguage);
-      const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    const newUserId = newUser.user.id;
+    userEmail = newUser.user.email || bnetEmail;
+    log.info(`New auth user created: ${sanitizePII(newUserId, 'id')}`);
 
-      log.info(`Battle.net login (${region.toUpperCase()}) - exchanging code for token...`);
-      await recordAuthDiagnostic(supabase, {
-        flowId,
-        step: 'login_received',
-        status: 'ok',
-        browser: getRequestBrowser(req),
-        urlPath: '/functions/v1/battlenet-auth/login',
-        metadata: { region, hasRedirectUri: Boolean(redirectUri), browserLanguage: defaultLanguage },
+    if (newUserId !== profileId) {
+      const { error: reassignError } = await supabase.rpc('reassign_profile_id', {
+        old_id: profileId,
+        new_id: newUserId,
       });
-
-      // Exchange code for token
-      await recordAuthDiagnostic(supabase, {
-        flowId,
-        step: 'token_exchange_start',
-        status: 'ok',
-        metadata: { region },
-      });
-
-      const tokenResponse = await fetch(`${BATTLENET_OAUTH_URL}/token`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Authorization': `Basic ${btoa(`${BATTLENET_CLIENT_ID}:${BATTLENET_CLIENT_SECRET}`)}`,
-        },
-        body: new URLSearchParams({
-          grant_type: 'authorization_code',
-          code,
-          redirect_uri: redirectUri,
-        }),
-      });
-
-      if (!tokenResponse.ok) {
-        const errorText = await tokenResponse.text();
-        log.error('Token exchange failed:', errorText);
-        await recordAuthDiagnostic(supabase, {
-          flowId,
-          step: 'token_exchange_error',
-          status: 'error',
-          errorMessage: errorText,
-          metadata: { status: tokenResponse.status, region },
-        });
-        return new Response(JSON.stringify({ error: 'Authentication failed. Please try again.' }), {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
+      if (reassignError) {
+        log.error('Failed to reassign profile ID:', reassignError);
+        throw new Error('Failed to reassign profile ID');
       }
+    }
+    return newUserId;
+  };
 
-      const tokenData: TokenResponse = await tokenResponse.json();
-      log.info(`Token obtained successfully, scope: ${tokenData.scope}`);
-      await recordAuthDiagnostic(supabase, {
-        flowId,
-        step: 'token_exchange_success',
-        status: 'ok',
-        metadata: { region, scope: tokenData.scope, expiresIn: tokenData.expires_in },
-      });
+  if (existingProfile) {
+    const profileId = existingProfile.id;
+    log.info(`Existing user found by battlenet_id: ${sanitizePII(profileId, 'id')}`);
+    isNewUser = false;
+    userId = await ensureAuthUserForProfile(profileId);
+  } else {
+    const { data: existingUsers } = await supabase.auth.admin.listUsers();
+    const existingBnetEmailUser = existingUsers?.users?.find((u) => u.email === bnetEmail);
 
-      // Get user info (BattleTag)
-      const userInfoResponse = await fetch(`${BATTLENET_OAUTH_URL}/userinfo`, {
-        headers: {
-          'Authorization': `Bearer ${tokenData.access_token}`,
-        },
-      });
-
-      if (!userInfoResponse.ok) {
-        log.error('Failed to get user info');
-        await recordAuthDiagnostic(supabase, {
-          flowId,
-          step: 'userinfo_error',
-          status: 'error',
-          errorMessage: 'Failed to get user info',
-          metadata: { status: userInfoResponse.status },
-        });
-        return new Response(JSON.stringify({ error: 'Failed to get user info' }), {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const userInfo: UserInfo = await userInfoResponse.json();
-      log.info(`Got BattleTag: ${sanitizePII(userInfo.battletag, 'battletag')}`);
-      await recordAuthDiagnostic(supabase, {
-        flowId,
-        step: 'userinfo_success',
-        status: 'ok',
-        metadata: { hasBattletag: Boolean(userInfo.battletag) },
-      });
-
-      // Battle.net "technical" email used for accounts created via BNet-first flow
-      const bnetEmail = `bnet_${userInfo.id}@battlenet.local`;
-      const battlenetIdStr = String(userInfo.id);
-
-      // Check if a user with this Battle.net ID already exists in profiles
-      const { data: existingProfile } = await supabase
+    if (existingBnetEmailUser) {
+      userId = existingBnetEmailUser.id;
+      isNewUser = false;
+      userEmail = bnetEmail;
+      log.info(`Existing auth user found by bnet email: ${sanitizePII(userId, 'id')}`);
+    } else {
+      const { data: profileByBattletag } = await supabase
         .from('profiles')
         .select('id')
-        .eq('battlenet_id', battlenetIdStr)
+        .eq('battletag', userInfo.battletag)
         .maybeSingle();
 
-      let userId: string;
-      let isNewUser = false;
-      let userEmail: string = bnetEmail; // Email to use for magic link
-      const ensureAuthUserForProfile = async (profileId: string): Promise<string> => {
-        const { data: authUser } = await supabase.auth.admin.getUserById(profileId);
-        if (authUser?.user) {
-          userEmail = authUser.user.email || bnetEmail;
-          log.info(`Using existing auth user for profile: ${sanitizePII(profileId, 'id')}`);
-          return profileId;
-        }
-
+      if (profileByBattletag) {
+        const profileId = profileByBattletag.id;
+        isNewUser = false;
+        log.info(`Existing user found by battletag: ${sanitizePII(profileId, 'id')}`);
+        userId = await ensureAuthUserForProfile(profileId);
+      } else {
+        isNewUser = true;
         const password = generateSecurePassword();
+
         const { data: newUser, error: createError } = await supabase.auth.admin.createUser({
           email: bnetEmail,
           password,
@@ -1328,1438 +1373,1393 @@ Deno.serve(async (req) => {
             status: 'error',
             errorMessage: createError?.message || 'Failed to create user',
           });
-          throw new Error('Failed to create user');
-        }
-
-        const newUserId = newUser.user.id;
-        userEmail = newUser.user.email || bnetEmail;
-        log.info(`New auth user created: ${sanitizePII(newUserId, 'id')}`);
-
-        if (newUserId !== profileId) {
-          const { error: reassignError } = await supabase.rpc('reassign_profile_id', {
-            old_id: profileId,
-            new_id: newUserId,
-          });
-          if (reassignError) {
-            log.error('Failed to reassign profile ID:', reassignError);
-            throw new Error('Failed to reassign profile ID');
-          }
-        }
-        return newUserId;
-      };
-
-      if (existingProfile) {
-        const profileId = existingProfile.id;
-        log.info(`Existing user found by battlenet_id: ${sanitizePII(profileId, 'id')}`);
-        isNewUser = false;
-        userId = await ensureAuthUserForProfile(profileId);
-      } else {
-        const { data: existingUsers } = await supabase.auth.admin.listUsers();
-        const existingBnetEmailUser = existingUsers?.users?.find((u) => u.email === bnetEmail);
-
-        if (existingBnetEmailUser) {
-          userId = existingBnetEmailUser.id;
-          isNewUser = false;
-          userEmail = bnetEmail;
-          log.info(`Existing auth user found by bnet email: ${sanitizePII(userId, 'id')}`);
-        } else {
-          const { data: profileByBattletag } = await supabase
-            .from('profiles')
-            .select('id')
-            .eq('battletag', userInfo.battletag)
-            .maybeSingle();
-
-          if (profileByBattletag) {
-            const profileId = profileByBattletag.id;
-            isNewUser = false;
-            log.info(`Existing user found by battletag: ${sanitizePII(profileId, 'id')}`);
-            userId = await ensureAuthUserForProfile(profileId);
-          } else {
-            isNewUser = true;
-            const password = generateSecurePassword();
-
-            const { data: newUser, error: createError } = await supabase.auth.admin.createUser({
-              email: bnetEmail,
-              password,
-              email_confirm: true,
-              user_metadata: {
-                name: userInfo.battletag,
-                full_name: userInfo.battletag,
-                username: userInfo.battletag.split('#')[0],
-                preferred_language: defaultLanguage,
-                battlenet_id: battlenetIdStr,
-              },
-            });
-
-            if (createError || !newUser.user) {
-              log.error('Failed to create user:', createError);
-              await recordAuthDiagnostic(supabase, {
-                flowId,
-                step: 'supabase_user_error',
-                status: 'error',
-                errorMessage: createError?.message || 'Failed to create user',
-              });
-              return new Response(JSON.stringify({ error: 'Failed to create user' }), {
-                status: 500,
-                headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-              });
-            }
-
-            userId = newUser.user.id;
-            userEmail = bnetEmail;
-            log.info(`New user created: ${sanitizePII(userId, 'id')}`);
-          }
-        }
-      }
-
-      await recordAuthDiagnostic(supabase, {
-        flowId,
-        userId,
-        step: 'supabase_user_success',
-        status: 'ok',
-        metadata: { isNewUser },
-      });
-
-      // Ensure the profile exists and is updated with Battle.net info
-      const expiresAt = new Date(Date.now() + tokenData.expires_in * 1000).toISOString();
-      const battletagName = userInfo.battletag.split('#')[0];
-
-      // Retry logic for race condition with profile trigger
-      const maxRetries = 3;
-      let profileUpsertSuccess = false;
-      let lastError: { message: string } | null = null;
-
-      for (let attempt = 1; attempt <= maxRetries; attempt++) {
-        if (isNewUser && attempt > 1) {
-          await new Promise((resolve) => setTimeout(resolve, attempt * 100));
-        }
-
-        const { data: existingProfileRow } = await supabase
-          .from('profiles')
-          .select('id, username, preferred_language')
-          .eq('id', userId)
-          .maybeSingle();
-
-        const upsertPayload = {
-          id: userId,
-          battlenet_id: battlenetIdStr,
-          battletag: userInfo.battletag,
-          username: existingProfileRow?.username || battletagName,
-          preferred_language: existingProfileRow?.preferred_language || defaultLanguage,
-        };
-
-        const { error: profileError } = await supabase
-          .from('profiles')
-          .upsert(upsertPayload, { onConflict: 'id' });
-
-        if (!profileError) {
-          profileUpsertSuccess = true;
-          log.debug(`Profile upserted on attempt ${attempt}`);
-          break;
-        } else {
-          lastError = profileError;
-          log.debug(`Profile upsert attempt ${attempt} failed:`, profileError);
-        }
-      }
-
-      if (!profileUpsertSuccess) {
-        log.error('Failed to upsert profile after retries:', lastError);
-        await recordAuthDiagnostic(supabase, {
-          flowId,
-          userId,
-          step: 'supabase_user_error',
-          status: 'error',
-          errorMessage: lastError?.message || 'Failed to update profile',
-          metadata: { phase: 'profile_upsert' },
-        });
-        return new Response(JSON.stringify({ error: 'Failed to update profile' }), {
-          status: 500,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      // Store Battle.net token in separate secure table (with region and refresh_token)
-      const { error: tokenError } = await supabase
-        .from('battlenet_tokens')
-        .upsert({
-          user_id: userId,
-          access_token: tokenData.access_token,
-          refresh_token: tokenData.refresh_token || null,
-          expires_at: expiresAt,
-          region: region,
-        }, { onConflict: 'user_id' });
-
-      if (tokenError) {
-        log.error('Failed to store token:', tokenError);
-        // Continue anyway - profile was saved
-      }
-
-      // Generate magic link for session using the correct email
-      log.info(`Generating magic link for email: ${sanitizePII(userEmail, 'email')}`);
-      const { data: magicLinkData, error: magicLinkError } = await supabase.auth.admin.generateLink({
-        type: 'magiclink',
-        email: userEmail,
-      });
-
-      if (magicLinkError || !magicLinkData?.properties?.hashed_token) {
-        log.error('Failed to generate magic link:', magicLinkError);
-        await recordAuthDiagnostic(supabase, {
-          flowId,
-          userId,
-          step: 'magic_link_error',
-          status: 'error',
-          errorMessage: magicLinkError?.message || 'Failed to generate session',
-        });
-        return new Response(JSON.stringify({ error: 'Failed to generate session' }), {
-          status: 500,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      await recordAuthDiagnostic(supabase, {
-        flowId,
-        userId,
-        step: 'magic_link_success',
-        status: 'ok',
-        metadata: { isNewUser, region },
-      });
-
-      // Character and guild sync can be slow on large accounts. Do not block the
-      // OAuth callback response after the one-time Battle.net code is exchanged.
-      scheduleLoginCharacterSync(supabase, tokenData.access_token, userId, region, flowId);
-
-      return new Response(JSON.stringify({
-        verifyToken: magicLinkData.properties.hashed_token,
-        tokenType: 'magiclink',
-        isNewUser,
-        battletag: userInfo.battletag,
-        region,
-      }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    // Handle callback for linking Battle.net to existing Supabase user
-    if (path === 'callback' && req.method === 'POST') {
-      const authHeader = req.headers.get('Authorization');
-      if (!authHeader) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const { code, redirectUri, region: requestedRegion } = await req.json();
-      const region = getValidRegion(requestedRegion);
-
-      log.info(`Battle.net link callback (${region.toUpperCase()}) - exchanging code for token...`);
-
-      // Exchange code for token
-      const tokenResponse = await fetch(`${BATTLENET_OAUTH_URL}/token`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Authorization': `Basic ${btoa(`${BATTLENET_CLIENT_ID}:${BATTLENET_CLIENT_SECRET}`)}`,
-        },
-        body: new URLSearchParams({
-          grant_type: 'authorization_code',
-          code,
-          redirect_uri: redirectUri,
-        }),
-      });
-
-      if (!tokenResponse.ok) {
-        const errorText = await tokenResponse.text();
-        log.error('Token exchange failed:', errorText);
-        return new Response(JSON.stringify({ error: 'Authentication failed. Please try again.' }), {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const tokenData: TokenResponse = await tokenResponse.json();
-      log.debug('Token obtained successfully');
-
-      // Get user info (BattleTag)
-      const userInfoResponse = await fetch(`${BATTLENET_OAUTH_URL}/userinfo`, {
-        headers: {
-          'Authorization': `Bearer ${tokenData.access_token}`,
-        },
-      });
-
-      if (!userInfoResponse.ok) {
-        log.error('Failed to get user info');
-        return new Response(JSON.stringify({ error: 'Failed to get user info' }), {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const userInfo: UserInfo = await userInfoResponse.json();
-      log.info(`Got BattleTag: ${sanitizePII(userInfo.battletag, 'battletag')}`);
-
-      // Get Supabase user from auth header
-      const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-      
-      const token = authHeader.replace('Bearer ', '');
-      const { data: claimsData, error: claimsError } = await supabase.auth.getClaims(token);
-
-      if (claimsError || !claimsData?.claims) {
-        log.error('Failed to validate token:', claimsError);
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-      
-      const userId = claimsData.claims.sub as string;
-
-      // Check if this Battle.net account is already linked to another user
-      const { data: existingLink } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('battlenet_id', String(userInfo.id))
-        .neq('id', userId)
-        .maybeSingle();
-
-      if (existingLink) {
-        return new Response(JSON.stringify({ error: 'This Battle.net account is already linked to another user' }), {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      // Update profile with Battle.net info
-      const expiresAt = new Date(Date.now() + tokenData.expires_in * 1000).toISOString();
-      const battletagName = userInfo.battletag.split('#')[0];
-
-      const { data: existingProfileRow } = await supabase
-        .from('profiles')
-        .select('id, username, preferred_language')
-        .eq('id', userId)
-        .maybeSingle();
-
-      const upsertPayload = {
-        id: userId,
-        battlenet_id: String(userInfo.id),
-        battletag: userInfo.battletag,
-        username: existingProfileRow?.username || battletagName,
-        preferred_language: existingProfileRow?.preferred_language || 'en',
-      };
-
-      const { error: profileError } = await supabase
-        .from('profiles')
-        .upsert(upsertPayload, { onConflict: 'id' });
-
-      if (profileError) {
-        log.error('Failed to upsert profile:', profileError);
-        return new Response(JSON.stringify({ error: 'Failed to update profile' }), {
-          status: 500,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      // Store Battle.net token in separate secure table (with region and refresh_token)
-      const { error: tokenError } = await supabase
-        .from('battlenet_tokens')
-        .upsert({
-          user_id: userId,
-          access_token: tokenData.access_token,
-          refresh_token: tokenData.refresh_token || null,
-          expires_at: expiresAt,
-          region: region,
-        }, { onConflict: 'user_id' });
-
-      if (tokenError) {
-        log.error('Failed to store token:', tokenError);
-        // Continue anyway - profile was saved
-      }
-
-      // Fetch and store WoW characters
-      await fetchAndStoreCharacters(supabase, tokenData.access_token, userId, region);
-
-      return new Response(JSON.stringify({
-        success: true,
-        battletag: userInfo.battletag,
-      }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    // Get stored characters for current user
-    if (path === 'characters' && req.method === 'GET') {
-      const authHeader = req.headers.get('Authorization');
-      if (!authHeader) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-      const token = authHeader.replace('Bearer ', '');
-      const { data: claimsData, error: claimsError } = await supabase.auth.getClaims(token);
-
-      if (claimsError || !claimsData?.claims) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-      
-      const userId = claimsData.claims.sub as string;
-
-      const { data: characters, error } = await supabase
-        .from('wow_characters')
-        .select('*')
-        .eq('user_id', userId)
-        .order('level', { ascending: false });
-
-      if (error) {
-        return new Response(JSON.stringify({ error: 'Failed to fetch characters' }), {
-          status: 500,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      return new Response(JSON.stringify({ characters }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    // Resync Battle.net data for current user (uses stored token)
-    if (path === 'resync' && req.method === 'POST') {
-      const authHeader = req.headers.get('Authorization');
-      if (!authHeader) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-      const token = authHeader.replace('Bearer ', '');
-      const { data: claimsData, error: claimsError } = await supabase.auth.getClaims(token);
-
-      if (claimsError || !claimsData?.claims) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-      
-      const userId = claimsData.claims.sub as string;
-
-      log.info(`Resync requested for user ${sanitizePII(userId, 'id')}`);
-
-      let lockAcquired = false;
-      let lockSupported = true;
-
-      const { data: lockRows, error: lockError } = await supabase
-        .from('profiles')
-        .update({ is_syncing: true })
-        .eq('id', userId)
-        .eq('is_syncing', false)
-        .select('id');
-
-      if (lockError) {
-        if (isMissingColumnError(lockError, 'is_syncing')) {
-          lockSupported = false;
-          log.error('Resync lock column missing; proceeding without lock', lockError);
-        } else {
-          log.error('Failed to acquire resync lock', lockError);
-          return new Response(JSON.stringify({ error: 'Failed to start resync' }), {
-            status: 500,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          });
-        }
-      } else if (!lockRows || lockRows.length === 0) {
-        log.info(`Resync already in progress for user ${sanitizePII(userId, 'id')}`);
-        return new Response(JSON.stringify({ error: 'Resync already in progress' }), {
-          status: 409,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      } else {
-        lockAcquired = true;
-      }
-
-      try {
-        const usableToken = await getUsableBattleNetTokenForUser(supabase, userId);
-        if (!usableToken.ok && usableToken.reason === 'missing') {
-          log.error('No Battle.net token found for user');
-          return new Response(JSON.stringify({ error: 'No Battle.net account linked. Please connect your Battle.net account first.' }), {
-            status: 400,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          });
-        }
-
-        if (!usableToken.ok && usableToken.reason === 'expired') {
-          log.error('Battle.net token expired');
-          return new Response(JSON.stringify({ 
-            error: 'Battle.net session expired. Please reconnect your Battle.net account.',
-            errorCode: 'TOKEN_EXPIRED',
-          }), {
-            status: 401,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          });
-        }
-
-        if (!usableToken.ok && usableToken.reason === 'expired_no_refresh') {
-          log.error('Battle.net token expired and refresh token is missing');
-          return new Response(JSON.stringify({ 
-            error: 'Battle.net session expired and cannot be refreshed. Please reconnect your Battle.net account.',
-            errorCode: 'TOKEN_EXPIRED_NO_REFRESH',
-          }), {
-            status: 401,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          });
-        }
-
-        if (!usableToken.ok) {
-          log.error('Unexpected token state while resyncing');
-          return new Response(JSON.stringify({ error: 'Failed to sync characters' }), {
+          return new Response(JSON.stringify({ error: 'Failed to create user' }), {
             status: 500,
             headers: { ...corsHeaders, 'Content-Type': 'application/json' },
           });
         }
 
-        const preferredRegion = usableToken.region;
-        log.info(`Resync using preferred region: ${preferredRegion.toUpperCase()}`);
-
-        // Re-fetch characters and guilds with multi-region fallback
-        const syncResult = await fetchAndStoreCharacters(supabase, usableToken.accessToken, userId, preferredRegion);
-
-        if (!syncResult.success) {
-          log.error(`Resync failed for user ${sanitizePII(userId, 'id')}: ${syncResult.error}`);
-          return new Response(JSON.stringify({ 
-            success: false, 
-            error: syncResult.error || 'Failed to sync characters',
-            errorCode: 'SYNC_FAILED'
-          }), {
-            status: 403,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          });
-        }
-
-        log.info(`Resync completed for user ${sanitizePII(userId, 'id')} (detected region: ${syncResult.detectedRegion?.toUpperCase()})`);
-
-        return new Response(JSON.stringify({ 
-          success: true, 
-          message: 'Battle.net data synchronized successfully',
-          detectedRegion: syncResult.detectedRegion,
-        }), {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      } finally {
-        if (lockSupported && lockAcquired) {
-          const { error: unlockError } = await supabase
-            .from('profiles')
-            .update({ is_syncing: false })
-            .eq('id', userId);
-
-          if (unlockError) {
-            log.error('Failed to release resync lock', unlockError);
-          }
-        }
+        userId = newUser.user.id;
+        userEmail = bnetEmail;
+        log.info(`New user created: ${sanitizePII(userId, 'id')}`);
       }
     }
+  }
 
-    // Resync all guild members for a specific guild (owner/GM/admin only)
-    if (path === 'guild-resync' && req.method === 'POST') {
-      const authHeader = req.headers.get('Authorization');
-      if (!authHeader) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
+  await recordAuthDiagnostic(supabase, {
+    flowId,
+    userId,
+    step: 'supabase_user_success',
+    status: 'ok',
+    metadata: { isNewUser },
+  });
+  return { userId, userEmail, isNewUser, battlenetIdStr };
+}
 
-      const payload = await req.json().catch(() => ({}));
-      const guildId = typeof payload?.guildId === 'string' ? payload.guildId : '';
-      if (!guildId) {
-        return new Response(JSON.stringify({ error: 'Missing guildId' }), {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
+async function upsertLoginProfile(
+  supabase: ServiceClient,
+  userInfo: UserInfo,
+  userId: string,
+  isNewUser: boolean,
+  battlenetIdStr: string,
+  defaultLanguage: string,
+  flowId?: string,
+) {
+  const battletagName = userInfo.battletag.split('#')[0];
 
-      const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-      const token = authHeader.replace('Bearer ', '');
-      const { data: claimsData, error: claimsError } = await supabase.auth.getClaims(token);
+  // Retry logic for race condition with profile trigger
+  const maxRetries = 3;
+  let profileUpsertSuccess = false;
+  let lastError: { message: string } | null = null;
 
-      if (claimsError || !claimsData?.claims) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const requesterUserId = claimsData.claims.sub as string;
-
-      const { data: guild, error: guildError } = await supabase
-        .from('guilds')
-        .select('id, name, server, region, owner_id')
-        .eq('id', guildId)
-        .maybeSingle();
-
-      if (guildError || !guild) {
-        return new Response(JSON.stringify({ error: 'Guild not found' }), {
-          status: 404,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const { data: gmMembership } = await supabase
-        .from('guild_members')
-        .select('id')
-        .eq('guild_id', guildId)
-        .eq('user_id', requesterUserId)
-        .eq('role', 'gm')
-        .maybeSingle();
-
-      const isOwner = guild.owner_id === requesterUserId;
-      const isGM = !!gmMembership;
-      const { data: adminRole } = await supabase
-        .from('user_roles')
-        .select('role')
-        .eq('user_id', requesterUserId)
-        .eq('role', 'admin')
-        .maybeSingle();
-      const isAdmin = !!adminRole;
-
-      if (!isOwner && !isGM && !isAdmin) {
-        return new Response(JSON.stringify({ error: 'Only guild owner, GM, or admin can trigger guild sync' }), {
-          status: 403,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const jobId = crypto.randomUUID();
-      log.info(`Starting guild-resync job ${jobId} for guild ${sanitizePII(guildId, 'id')} by ${sanitizePII(requesterUserId, 'id')}`);
-
-      const runGuildResync = async () => {
-        const { data: memberRows, error: memberRowsError } = await supabase
-          .from('guild_members')
-          .select('user_id, status')
-          .eq('guild_id', guildId)
-          .neq('status', 'withdrawn');
-
-        if (memberRowsError) {
-          log.error(`Guild-resync ${jobId}: failed to fetch guild members`, memberRowsError);
-          throw new Error('Failed to fetch guild members');
-        }
-
-        const memberUserIds = Array.from(
-          new Set((memberRows || []).map((row: { user_id: string }) => row.user_id))
-        );
-
-        const refreshRosterAndReconcile = async () => {
-          const guildRegion = getValidRegion(guild.region);
-          const guildServerSlug = toRealmSlug(guild.server);
-          let rosterSynced = false;
-          let rosterUnavailable = false;
-          let reconciliation = { removed: 0, skipped: 0, candidates: 0 };
-          try {
-            const diagnostics = await fetchPublicGuildRosterWithDiagnostics(guildRegion, guildServerSlug, guild.name, guild.server);
-            const rosterData = diagnostics.data;
-            if (rosterData) {
-              if (rosterData.faction && rosterData.faction !== 'UNKNOWN') {
-                await supabase
-                  .from('guilds')
-                  .update({ faction: rosterData.faction.toLowerCase() })
-                  .eq('id', guildId);
-              }
-              await storeFullRosterForGuild(supabase, guildId, guild.name, rosterData.members || []);
-              rosterSynced = true;
-              reconciliation = await reconcileGuildMembersWithRoster(supabase, guild, requesterUserId);
-            } else if (
-              diagnostics.guildSummary ||
-              isRosterUnavailableDiagnostics({
-                failure: diagnostics.failure,
-                attempts: diagnostics.attempts,
-              })
-            ) {
-              rosterUnavailable = true;
-              if (diagnostics.guildSummary?.faction && diagnostics.guildSummary.faction !== 'UNKNOWN') {
-                await supabase
-                  .from('guilds')
-                  .update({ faction: diagnostics.guildSummary.faction.toLowerCase() })
-                  .eq('id', guildId);
-              }
-            }
-          } catch (err) {
-            log.error(`Guild-resync ${jobId}: roster sync failed for guild ${sanitizePII(guild.name, 'name')}`, err);
-          }
-
-          return { rosterSynced, rosterUnavailable, reconciliation };
-        };
-
-        // Run roster reconciliation before long per-member sync to avoid timeouts skipping cleanup.
-        const initialRosterRun = await refreshRosterAndReconcile();
-        const rosterSynced = initialRosterRun.rosterSynced;
-        const rosterUnavailable = initialRosterRun.rosterUnavailable;
-        const reconciliation = initialRosterRun.reconciliation;
-
-        const nowIso = new Date().toISOString();
-        const { data: tokenRows, error: tokenRowsError } = await supabase
-          .from('battlenet_tokens')
-          .select('user_id, access_token, region, expires_at')
-          .in('user_id', memberUserIds.length > 0 ? memberUserIds : ['00000000-0000-0000-0000-000000000000'])
-          .gt('expires_at', nowIso);
-
-        if (tokenRowsError) {
-          log.error(`Guild-resync ${jobId}: failed to fetch tokens`, tokenRowsError);
-          throw new Error('Failed to fetch member tokens');
-        }
-
-        let synced = 0;
-        let errors = 0;
-        for (const tokenRow of (tokenRows || [])) {
-          try {
-            const region = getValidRegion(tokenRow.region);
-            const result = await fetchAndStoreCharacters(
-              supabase,
-              tokenRow.access_token,
-              tokenRow.user_id,
-              region
-            );
-
-            if (result.success) {
-              synced += 1;
-            } else {
-              errors += 1;
-              log.error(
-                `Guild-resync ${jobId}: sync failed for member ${sanitizePII(tokenRow.user_id, 'id')}: ${result.error}`
-              );
-            }
-            await new Promise(resolve => setTimeout(resolve, 200));
-          } catch (err) {
-            errors += 1;
-            log.error(`Guild-resync ${jobId}: sync error for member ${sanitizePII(tokenRow.user_id, 'id')}:`, err);
-          }
-        }
-
-        const totalMembers = memberUserIds.length;
-        const membersWithValidToken = (tokenRows || []).length;
-        const skipped = Math.max(totalMembers - membersWithValidToken, 0);
-
-        log.info(
-          `Guild-resync ${jobId} completed: guild=${sanitizePII(guildId, 'id')}, total=${totalMembers}, synced=${synced}, errors=${errors}, skipped=${skipped}, rosterSynced=${rosterSynced}, reconciledRemoved=${reconciliation.removed}`
-        );
-
-        return {
-          success: true,
-          jobId,
-          guildId,
-          totalMembers,
-          membersWithValidToken,
-          synced,
-          errors,
-          skipped,
-          rosterSynced,
-          rosterUnavailable,
-          reconciliation,
-        };
-      };
-
-      const runtime = getEdgeRuntime();
-      if (typeof runtime?.waitUntil === 'function') {
-        runtime.waitUntil(
-          runGuildResync().catch((err) => {
-            log.error(`Guild-resync job ${jobId} failed:`, err);
-          })
-        );
-
-        return new Response(JSON.stringify({ started: true, jobId, guildId }), {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      try {
-        const result = await runGuildResync();
-        return new Response(JSON.stringify(result), {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      } catch (err) {
-        log.error(`Guild-resync job ${jobId} failed (inline):`, err);
-        return new Response(JSON.stringify({ error: 'Guild sync failed', jobId }), {
-          status: 500,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    if (isNewUser && attempt > 1) {
+      await new Promise((resolve) => setTimeout(resolve, attempt * 100));
     }
 
-    // Refresh Blizzard guild member cache (guild_roster_cache) for a specific guild (owner/GM/admin only).
-    // This is intentionally "fast": it updates the cached member list and returns counts inline.
-    if (path === 'guild-members-cache-sync' && req.method === 'POST') {
-      const authHeader = req.headers.get('Authorization');
-      if (!authHeader) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
+    const { data: existingProfileRow } = await supabase
+      .from('profiles')
+      .select('id, username, preferred_language')
+      .eq('id', userId)
+      .maybeSingle();
+
+    const upsertPayload = {
+      id: userId,
+      battlenet_id: battlenetIdStr,
+      battletag: userInfo.battletag,
+      username: existingProfileRow?.username || battletagName,
+      preferred_language: existingProfileRow?.preferred_language || defaultLanguage,
+    };
+
+    const { error: profileError } = await supabase
+      .from('profiles')
+      .upsert(upsertPayload, { onConflict: 'id' });
+
+    if (!profileError) {
+      profileUpsertSuccess = true;
+      log.debug(`Profile upserted on attempt ${attempt}`);
+      break;
+    } else {
+      lastError = profileError;
+      log.debug(`Profile upsert attempt ${attempt} failed:`, profileError);
+    }
+  }
+
+  if (!profileUpsertSuccess) {
+    log.error('Failed to upsert profile after retries:', lastError);
+    await recordAuthDiagnostic(supabase, {
+      flowId,
+      userId,
+      step: 'supabase_user_error',
+      status: 'error',
+      errorMessage: lastError?.message || 'Failed to update profile',
+      metadata: { phase: 'profile_upsert' },
+    });
+    return new Response(JSON.stringify({ error: 'Failed to update profile' }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+  return null;
+}
+
+async function handleLogin(req: Request): Promise<Response> {
+  const { code, redirectUri, region: requestedRegion, browserLanguage, flowId } = await req.json();
+  const region = getValidRegion(requestedRegion);
+  const defaultLanguage = normalizePreferredLanguage(browserLanguage);
+  const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+  log.info(`Battle.net login (${region.toUpperCase()}) - exchanging code for token...`);
+  await recordAuthDiagnostic(supabase, {
+    flowId,
+    step: 'login_received',
+    status: 'ok',
+    browser: getRequestBrowser(req),
+    urlPath: '/functions/v1/battlenet-auth/login',
+    metadata: { region, hasRedirectUri: Boolean(redirectUri), browserLanguage: defaultLanguage },
+  });
+
+  const exchanged = await exchangeLoginCode(supabase, code, redirectUri, region, flowId);
+  if (exchanged instanceof Response) return exchanged;
+  const { tokenData, userInfo } = exchanged;
+
+  const identity = await resolveLoginIdentity(supabase, userInfo, defaultLanguage, flowId);
+  if (identity instanceof Response) return identity;
+  const { userId, userEmail, isNewUser, battlenetIdStr } = identity;
+
+  // Ensure the profile exists and is updated with Battle.net info
+  const expiresAt = new Date(Date.now() + tokenData.expires_in * 1000).toISOString();
+  const profileError = await upsertLoginProfile(
+    supabase, userInfo, userId, isNewUser, battlenetIdStr, defaultLanguage, flowId,
+  );
+  if (profileError) return profileError;
+
+  // Store Battle.net token in separate secure table (with region and refresh_token)
+  const { error: tokenError } = await supabase
+    .from('battlenet_tokens')
+    .upsert({
+      user_id: userId,
+      access_token: tokenData.access_token,
+      refresh_token: tokenData.refresh_token || null,
+      expires_at: expiresAt,
+      region: region,
+    }, { onConflict: 'user_id' });
+
+  if (tokenError) {
+    log.error('Failed to store token:', tokenError);
+    // Continue anyway - profile was saved
+  }
+
+  // Generate magic link for session using the correct email
+  log.info(`Generating magic link for email: ${sanitizePII(userEmail, 'email')}`);
+  const { data: magicLinkData, error: magicLinkError } = await supabase.auth.admin.generateLink({
+    type: 'magiclink',
+    email: userEmail,
+  });
+
+  if (magicLinkError || !magicLinkData?.properties?.hashed_token) {
+    log.error('Failed to generate magic link:', magicLinkError);
+    await recordAuthDiagnostic(supabase, {
+      flowId,
+      userId,
+      step: 'magic_link_error',
+      status: 'error',
+      errorMessage: magicLinkError?.message || 'Failed to generate session',
+    });
+    return new Response(JSON.stringify({ error: 'Failed to generate session' }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  await recordAuthDiagnostic(supabase, {
+    flowId,
+    userId,
+    step: 'magic_link_success',
+    status: 'ok',
+    metadata: { isNewUser, region },
+  });
+
+  // Character and guild sync can be slow on large accounts. Do not block the
+  // OAuth callback response after the one-time Battle.net code is exchanged.
+  scheduleLoginCharacterSync(supabase, tokenData.access_token, userId, region, flowId);
+
+  return new Response(JSON.stringify({
+    verifyToken: magicLinkData.properties.hashed_token,
+    tokenType: 'magiclink',
+    isNewUser,
+    battletag: userInfo.battletag,
+    region,
+  }), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+async function handleLinkCallback(req: Request): Promise<Response> {
+  const authHeader = req.headers.get('Authorization');
+  if (!authHeader) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const { code, redirectUri, region: requestedRegion } = await req.json();
+  const region = getValidRegion(requestedRegion);
+
+  log.info(`Battle.net link callback (${region.toUpperCase()}) - exchanging code for token...`);
+
+  // Exchange code for token
+  const tokenResponse = await fetch(`${BATTLENET_OAUTH_URL}/token`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Authorization': `Basic ${btoa(`${BATTLENET_CLIENT_ID}:${BATTLENET_CLIENT_SECRET}`)}`,
+    },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: redirectUri,
+    }),
+  });
+
+  if (!tokenResponse.ok) {
+    const errorText = await tokenResponse.text();
+    log.error('Token exchange failed:', errorText);
+    return new Response(JSON.stringify({ error: 'Authentication failed. Please try again.' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const tokenData: TokenResponse = await tokenResponse.json();
+  log.debug('Token obtained successfully');
+
+  // Get user info (BattleTag)
+  const userInfoResponse = await fetch(`${BATTLENET_OAUTH_URL}/userinfo`, {
+    headers: {
+      'Authorization': `Bearer ${tokenData.access_token}`,
+    },
+  });
+
+  if (!userInfoResponse.ok) {
+    log.error('Failed to get user info');
+    return new Response(JSON.stringify({ error: 'Failed to get user info' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const userInfo: UserInfo = await userInfoResponse.json();
+  log.info(`Got BattleTag: ${sanitizePII(userInfo.battletag, 'battletag')}`);
+
+  // Get Supabase user from auth header
+  const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+  const token = authHeader.replace('Bearer ', '');
+  const { data: claimsData, error: claimsError } = await supabase.auth.getClaims(token);
+
+  if (claimsError || !claimsData?.claims) {
+    log.error('Failed to validate token:', claimsError);
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const userId = claimsData.claims.sub as string;
+
+  // Check if this Battle.net account is already linked to another user
+  const { data: existingLink } = await supabase
+    .from('profiles')
+    .select('id')
+    .eq('battlenet_id', String(userInfo.id))
+    .neq('id', userId)
+    .maybeSingle();
+
+  if (existingLink) {
+    return new Response(JSON.stringify({ error: 'This Battle.net account is already linked to another user' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  // Update profile with Battle.net info
+  const expiresAt = new Date(Date.now() + tokenData.expires_in * 1000).toISOString();
+  const battletagName = userInfo.battletag.split('#')[0];
+
+  const { data: existingProfileRow } = await supabase
+    .from('profiles')
+    .select('id, username, preferred_language')
+    .eq('id', userId)
+    .maybeSingle();
+
+  const upsertPayload = {
+    id: userId,
+    battlenet_id: String(userInfo.id),
+    battletag: userInfo.battletag,
+    username: existingProfileRow?.username || battletagName,
+    preferred_language: existingProfileRow?.preferred_language || 'en',
+  };
+
+  const { error: profileError } = await supabase
+    .from('profiles')
+    .upsert(upsertPayload, { onConflict: 'id' });
+
+  if (profileError) {
+    log.error('Failed to upsert profile:', profileError);
+    return new Response(JSON.stringify({ error: 'Failed to update profile' }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  // Store Battle.net token in separate secure table (with region and refresh_token)
+  const { error: tokenError } = await supabase
+    .from('battlenet_tokens')
+    .upsert({
+      user_id: userId,
+      access_token: tokenData.access_token,
+      refresh_token: tokenData.refresh_token || null,
+      expires_at: expiresAt,
+      region: region,
+    }, { onConflict: 'user_id' });
+
+  if (tokenError) {
+    log.error('Failed to store token:', tokenError);
+    // Continue anyway - profile was saved
+  }
+
+  // Fetch and store WoW characters
+  await fetchAndStoreCharacters(supabase, tokenData.access_token, userId, region);
+
+  return new Response(JSON.stringify({
+    success: true,
+    battletag: userInfo.battletag,
+  }), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+async function handleCharacters(req: Request): Promise<Response> {
+  const authHeader = req.headers.get('Authorization');
+  if (!authHeader) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  const token = authHeader.replace('Bearer ', '');
+  const { data: claimsData, error: claimsError } = await supabase.auth.getClaims(token);
+
+  if (claimsError || !claimsData?.claims) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const userId = claimsData.claims.sub as string;
+
+  const { data: characters, error } = await supabase
+    .from('wow_characters')
+    .select('*')
+    .eq('user_id', userId)
+    .order('level', { ascending: false });
+
+  if (error) {
+    return new Response(JSON.stringify({ error: 'Failed to fetch characters' }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  return new Response(JSON.stringify({ characters }), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+async function runUserResync(supabase: ServiceClient, userId: string) {
+  const usableToken = await getUsableBattleNetTokenForUser(supabase, userId);
+  if (!usableToken.ok && usableToken.reason === 'missing') {
+    log.error('No Battle.net token found for user');
+    return new Response(JSON.stringify({ error: 'No Battle.net account linked. Please connect your Battle.net account first.' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (!usableToken.ok && usableToken.reason === 'expired') {
+    log.error('Battle.net token expired');
+    return new Response(JSON.stringify({
+      error: 'Battle.net session expired. Please reconnect your Battle.net account.',
+      errorCode: 'TOKEN_EXPIRED',
+    }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (!usableToken.ok && usableToken.reason === 'expired_no_refresh') {
+    log.error('Battle.net token expired and refresh token is missing');
+    return new Response(JSON.stringify({
+      error: 'Battle.net session expired and cannot be refreshed. Please reconnect your Battle.net account.',
+      errorCode: 'TOKEN_EXPIRED_NO_REFRESH',
+    }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (!usableToken.ok) {
+    log.error('Unexpected token state while resyncing');
+    return new Response(JSON.stringify({ error: 'Failed to sync characters' }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const preferredRegion = usableToken.region;
+  log.info(`Resync using preferred region: ${preferredRegion.toUpperCase()}`);
+
+  // Re-fetch characters and guilds with multi-region fallback
+  const syncResult = await fetchAndStoreCharacters(supabase, usableToken.accessToken, userId, preferredRegion);
+
+  if (!syncResult.success) {
+    log.error(`Resync failed for user ${sanitizePII(userId, 'id')}: ${syncResult.error}`);
+    return new Response(JSON.stringify({
+      success: false,
+      error: syncResult.error || 'Failed to sync characters',
+      errorCode: 'SYNC_FAILED'
+    }), {
+      status: 403,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  log.info(`Resync completed for user ${sanitizePII(userId, 'id')} (detected region: ${syncResult.detectedRegion?.toUpperCase()})`);
+
+  return new Response(JSON.stringify({
+    success: true,
+    message: 'Battle.net data synchronized successfully',
+    detectedRegion: syncResult.detectedRegion,
+  }), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+
+}
+
+async function handleUserResync(req: Request): Promise<Response> {
+  const authHeader = req.headers.get('Authorization');
+  if (!authHeader) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  const token = authHeader.replace('Bearer ', '');
+  const { data: claimsData, error: claimsError } = await supabase.auth.getClaims(token);
+
+  if (claimsError || !claimsData?.claims) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const userId = claimsData.claims.sub as string;
+
+  log.info(`Resync requested for user ${sanitizePII(userId, 'id')}`);
+
+  let lockAcquired = false;
+  let lockSupported = true;
+
+  const { data: lockRows, error: lockError } = await supabase
+    .from('profiles')
+    .update({ is_syncing: true })
+    .eq('id', userId)
+    .eq('is_syncing', false)
+    .select('id');
+
+  if (lockError) {
+    if (isMissingColumnError(lockError, 'is_syncing')) {
+      lockSupported = false;
+      log.error('Resync lock column missing; proceeding without lock', lockError);
+    } else {
+      log.error('Failed to acquire resync lock', lockError);
+      return new Response(JSON.stringify({ error: 'Failed to start resync' }), {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+  } else if (!lockRows || lockRows.length === 0) {
+    log.info(`Resync already in progress for user ${sanitizePII(userId, 'id')}`);
+    return new Response(JSON.stringify({ error: 'Resync already in progress' }), {
+      status: 409,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  } else {
+    lockAcquired = true;
+  }
+
+  try {
+    return await runUserResync(supabase, userId);
+  } finally {
+    if (lockSupported && lockAcquired) {
+      const { error: unlockError } = await supabase
+        .from('profiles')
+        .update({ is_syncing: false })
+        .eq('id', userId);
+
+      if (unlockError) {
+        log.error('Failed to release resync lock', unlockError);
       }
+    }
+  }
+}
 
-      const payload = await req.json().catch(() => ({}));
-      const guildId = typeof payload?.guildId === 'string' ? payload.guildId : '';
-      if (!guildId) {
-        return new Response(JSON.stringify({ error: 'Missing guildId' }), {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
+type SyncGuild = Pick<Database['public']['Tables']['guilds']['Row'], 'id' | 'name' | 'server' | 'region' | 'owner_id'>;
 
-      const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-      const token = authHeader.replace('Bearer ', '');
-      const { data: claimsData, error: claimsError } = await supabase.auth.getClaims(token);
+async function getGuildRoles(
+  supabase: ServiceClient,
+  guild: SyncGuild,
+  guildId: string,
+  requesterUserId: string,
+) {
+  const { data: gmMembership } = await supabase
+    .from('guild_members')
+    .select('id')
+    .eq('guild_id', guildId)
+    .eq('user_id', requesterUserId)
+    .eq('role', 'gm')
+    .maybeSingle();
 
-      if (claimsError || !claimsData?.claims) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
+  const isOwner = guild.owner_id === requesterUserId;
+  const isGM = !!gmMembership;
+  const { data: adminRole } = await supabase
+    .from('user_roles')
+    .select('role')
+    .eq('user_id', requesterUserId)
+    .eq('role', 'admin')
+    .maybeSingle();
+  const isAdmin = !!adminRole;
+  return { isOwner, isGM, isAdmin };
+}
 
-      const requesterUserId = claimsData.claims.sub as string;
+async function resolveSyncGuild(authHeader: string, guildId: string) {
+  const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  const token = authHeader.replace('Bearer ', '');
+  const { data: claimsData, error: claimsError } = await supabase.auth.getClaims(token);
 
-      const { data: guild, error: guildError } = await supabase
-        .from('guilds')
-        .select('id, name, server, region, owner_id')
-        .eq('id', guildId)
-        .maybeSingle();
+  if (claimsError || !claimsData?.claims) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
 
-      if (guildError || !guild) {
-        return new Response(JSON.stringify({ error: 'Guild not found' }), {
-          status: 404,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
+  const requesterUserId = claimsData.claims.sub as string;
 
-      const { data: gmMembership } = await supabase
-        .from('guild_members')
-        .select('id')
-        .eq('guild_id', guildId)
-        .eq('user_id', requesterUserId)
-        .eq('role', 'gm')
-        .maybeSingle();
+  const { data: guild, error: guildError } = await supabase
+    .from('guilds')
+    .select('id, name, server, region, owner_id')
+    .eq('id', guildId)
+    .maybeSingle();
 
-      const isOwner = guild.owner_id === requesterUserId;
-      const isGM = !!gmMembership;
-      const { data: adminRole } = await supabase
-        .from('user_roles')
-        .select('role')
-        .eq('user_id', requesterUserId)
-        .eq('role', 'admin')
-        .maybeSingle();
-      const isAdmin = !!adminRole;
+  if (guildError || !guild) {
+    return new Response(JSON.stringify({ error: 'Guild not found' }), {
+      status: 404,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+  return { supabase, requesterUserId, guild, guildId };
+}
 
-      if (!isOwner && !isGM && !isAdmin) {
-        return new Response(JSON.stringify({ error: 'Only guild owner, GM, or admin can trigger guild cache sync' }), {
-          status: 403,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
+async function readGuildSyncRequest(req: Request) {
+  const authHeader = req.headers.get('Authorization');
+  if (!authHeader) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
 
-      const startedAt = Date.now();
+  const payload = await req.json().catch(() => ({}));
+  const guildId = typeof payload?.guildId === 'string' ? payload.guildId : '';
+  if (!guildId) {
+    return new Response(JSON.stringify({ error: 'Missing guildId' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+  return resolveSyncGuild(authHeader, guildId);
+}
+
+async function handleGuildResync(req: Request): Promise<Response> {
+  const context = await readGuildSyncRequest(req);
+  if (context instanceof Response) return context;
+  const { supabase, requesterUserId, guild, guildId } = context;
+  const { isOwner, isGM, isAdmin } = await getGuildRoles(supabase, guild, guildId, requesterUserId);
+  if (!isOwner && !isGM && !isAdmin) {
+    return new Response(JSON.stringify({ error: 'Only guild owner, GM, or admin can trigger guild sync' }), {
+      status: 403,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const jobId = crypto.randomUUID();
+  log.info(`Starting guild-resync job ${jobId} for guild ${sanitizePII(guildId, 'id')} by ${sanitizePII(requesterUserId, 'id')}`);
+
+  const runGuildResync = async () => {
+    const { data: memberRows, error: memberRowsError } = await supabase
+      .from('guild_members')
+      .select('user_id, status')
+      .eq('guild_id', guildId)
+      .neq('status', 'withdrawn');
+
+    if (memberRowsError) {
+      log.error(`Guild-resync ${jobId}: failed to fetch guild members`, memberRowsError);
+      throw new Error('Failed to fetch guild members');
+    }
+
+    const memberUserIds = Array.from(
+      new Set((memberRows || []).map((row: { user_id: string }) => row.user_id))
+    );
+
+    const refreshRosterAndReconcile = async () => {
       const guildRegion = getValidRegion(guild.region);
       const guildServerSlug = toRealmSlug(guild.server);
-
+      let rosterSynced = false;
+      let rosterUnavailable = false;
+      let reconciliation = { removed: 0, skipped: 0, candidates: 0 };
       try {
         const diagnostics = await fetchPublicGuildRosterWithDiagnostics(guildRegion, guildServerSlug, guild.name, guild.server);
-        const guildData = diagnostics.data;
-        const failure = diagnostics.failure;
-        if (!guildData) {
-          const rosterUnavailable =
-            !!diagnostics.guildSummary ||
-            isRosterUnavailableDiagnostics({
-              failure,
-              attempts: diagnostics.attempts,
-            });
-
-          if (rosterUnavailable) {
-            if (diagnostics.guildSummary?.faction && diagnostics.guildSummary.faction !== 'UNKNOWN') {
-              await supabase
-                .from('guilds')
-                .update({ faction: diagnostics.guildSummary.faction.toLowerCase() })
-                .eq('id', guildId);
-            }
-
-            const { data: countsData } = await supabase
-              .rpc('get_guild_member_counts', { p_guild_ids: [guildId] });
-
-            const countsRow = Array.isArray(countsData) ? countsData[0] : null;
-            const cachedMembers = Number(countsRow?.total_count ?? 0);
-            const cachedGuildforceUsers = Number(countsRow?.unique_users ?? 0);
-
-            return new Response(JSON.stringify({
-              success: true,
-              guildId,
-              cachedMembers,
-              cachedGuildforceUsers,
-              rosterUnavailable: true,
-              durationMs: Date.now() - startedAt,
-              details: {
-                summary: diagnostics.guildSummary ?? null,
-                ...(failure ?? {}),
-                attempts: diagnostics.attempts ?? [],
-              },
-            }), {
-              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-            });
+        const rosterData = diagnostics.data;
+        if (rosterData) {
+          if (rosterData.faction && rosterData.faction !== 'UNKNOWN') {
+            await supabase
+              .from('guilds')
+              .update({ faction: rosterData.faction.toLowerCase() })
+              .eq('id', guildId);
           }
-
-          return new Response(JSON.stringify({
-            error: 'Failed to fetch guild members from Blizzard',
-            details: {
-              ...(failure ?? {}),
-              attempts: diagnostics.attempts ?? [],
-            },
-          }), {
-            status: 502,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          });
-        }
-
-        if (guildData.faction && guildData.faction !== 'UNKNOWN') {
-          await supabase
-            .from('guilds')
-            .update({ faction: guildData.faction.toLowerCase() })
-            .eq('id', guildId);
-        }
-
-        await storeFullRosterForGuild(supabase, guildId, guild.name, guildData.members || []);
-
-        const { data: countsData } = await supabase
-          .rpc('get_guild_member_counts', { p_guild_ids: [guildId] });
-
-        const countsRow = Array.isArray(countsData) ? countsData[0] : null;
-        const cachedMembers = Number(countsRow?.total_count ?? 0);
-        const cachedGuildforceUsers = Number(countsRow?.unique_users ?? 0);
-
-        return new Response(JSON.stringify({
-          success: true,
-          guildId,
-          cachedMembers,
-          cachedGuildforceUsers,
-          durationMs: Date.now() - startedAt,
-        }), {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      } catch (err) {
-        log.error(`Guild members cache sync failed for guild ${sanitizePII(guild.name, 'name')}:`, err);
-        return new Response(JSON.stringify({ error: 'Guild cache sync failed' }), {
-          status: 500,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-    }
-
-    // Manual rename reconciliation for a specific guild (owner/GM/admin only).
-    // Validates the new name against Blizzard before updating `guilds.name`, stores an alias row,
-    // and refreshes the cached member list for the guild.
-    if (path === 'guild-rename' && req.method === 'POST') {
-      const authHeader = req.headers.get('Authorization');
-      if (!authHeader) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const payload = await req.json().catch(() => ({}));
-      const guildId = typeof payload?.guildId === 'string' ? payload.guildId : '';
-      const newName = typeof payload?.newName === 'string' ? payload.newName.trim() : '';
-      if (!guildId) {
-        return new Response(JSON.stringify({ error: 'Missing guildId' }), {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-      if (!newName) {
-        return new Response(JSON.stringify({ error: 'Missing newName' }), {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-      const token = authHeader.replace('Bearer ', '');
-      const { data: claimsData, error: claimsError } = await supabase.auth.getClaims(token);
-
-      if (claimsError || !claimsData?.claims) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const requesterUserId = claimsData.claims.sub as string;
-
-      const { data: guild, error: guildError } = await supabase
-        .from('guilds')
-        .select('id, name, server, region, owner_id')
-        .eq('id', guildId)
-        .maybeSingle();
-
-      if (guildError || !guild) {
-        return new Response(JSON.stringify({ error: 'Guild not found' }), {
-          status: 404,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const oldName = String(guild.name || '').trim();
-      if (oldName.toLowerCase() === newName.toLowerCase()) {
-        return new Response(JSON.stringify({ error: 'New name is the same as current name' }), {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const { data: gmMembership } = await supabase
-        .from('guild_members')
-        .select('id')
-        .eq('guild_id', guildId)
-        .eq('user_id', requesterUserId)
-        .eq('role', 'gm')
-        .maybeSingle();
-
-      const isOwner = guild.owner_id === requesterUserId;
-      const isGM = !!gmMembership;
-      const { data: adminRole } = await supabase
-        .from('user_roles')
-        .select('role')
-        .eq('user_id', requesterUserId)
-        .eq('role', 'admin')
-        .maybeSingle();
-      const isAdmin = !!adminRole;
-
-      if (!isOwner && !isGM && !isAdmin) {
-        return new Response(JSON.stringify({ error: 'Only guild owner, GM, or admin can rename guild' }), {
-          status: 403,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      // Avoid breaking the unique key (region, server, name).
-      const { data: conflictGuild } = await supabase
-        .from('guilds')
-        .select('id')
-        .eq('region', guild.region)
-        .eq('server', guild.server)
-        .eq('name', newName)
-        .maybeSingle();
-
-      if (conflictGuild && conflictGuild.id !== guildId) {
-        return new Response(JSON.stringify({ error: 'Guild name already exists on this realm', conflictGuildId: conflictGuild.id }), {
-          status: 409,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const startedAt = Date.now();
-      const guildRegion = getValidRegion(guild.region);
-      const guildServerSlug = toRealmSlug(guild.server);
-
-      try {
-        // Validate that Blizzard recognizes the guild with the new name (and fetch members for cache refresh).
-        const diagnostics = await fetchPublicGuildRosterWithDiagnostics(guildRegion, guildServerSlug, newName, guild.server);
-        const guildData = diagnostics.data;
-        const failure = diagnostics.failure;
-        if (!guildData) {
-          return new Response(JSON.stringify({
-            error: 'Failed to fetch guild members from Blizzard',
-            details: {
-              ...(failure ?? {}),
-              attempts: diagnostics.attempts ?? [],
-              realmSlug: guildServerSlug,
-            },
-          }), {
-            status: 502,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          });
-        }
-
-        // Safety gate:
-        // - Non-admin users must be the *current* GM of the target guild name on Blizzard.
-        //   This prevents former GMs/owners from renaming a guild to a different existing guild name.
-        // - Admin users may proceed, but only when we can establish strong member overlap between the old cached guild
-        //   and the Blizzard roster for the new name (to avoid "disband + new guild" false positives).
-        const rosterMembers = Array.isArray(guildData.members) ? guildData.members : [];
-        const normalizeKey = (name: string | null | undefined, realmSlug: string | null | undefined) => {
-          const n = String(name ?? '').trim().toLowerCase();
-          const r = String(realmSlug ?? '').trim().toLowerCase();
-          if (!n || n === 'unknown') return null;
-          if (!r || r === 'unknown') return null;
-          return `${n}-${r}`;
-        };
-
-        let requesterIsGMOfTargetGuild = false;
-        try {
-          const { data: requesterChars, error: requesterCharsError } = await supabase
-            .from('wow_characters')
-            .select('name, realm_slug')
-            .eq('user_id', requesterUserId);
-
-          if (requesterCharsError) {
-            log.error('Failed to load requester wow_characters for guild rename validation:', requesterCharsError);
-          } else {
-            const requesterKeys = new Set<string>();
-            for (const ch of (requesterChars || [])) {
-              const key = normalizeKey(ch?.name, ch?.realm_slug);
-              if (key) requesterKeys.add(key);
-            }
-
-            if (requesterKeys.size > 0) {
-              for (const m of rosterMembers) {
-                const rankIndex = Number(m?.rank ?? 99);
-                if (rankIndex !== 0) continue;
-                const key = normalizeKey(m?.character?.name, m?.character?.realm?.slug);
-                if (key && requesterKeys.has(key)) {
-                  requesterIsGMOfTargetGuild = true;
-                  break;
-                }
-              }
-            }
-          }
-        } catch (err) {
-          log.error('Unexpected error validating requester GM status for guild rename:', err);
-        }
-
-        if (!requesterIsGMOfTargetGuild) {
-          if (!isAdmin) {
-            return new Response(JSON.stringify({
-              error: 'Only the current guild owner or GM can confirm a rename',
-            }), {
-              status: 403,
-              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-            });
-          }
-
-          // Admin fallback: require strong overlap between cached old members and the new Blizzard roster.
-          const cachedOldMembers = await fetchAllGuildRosterCacheMembersForOverlap(supabase, guildId);
-          const oldSet = new Set<string>();
-          for (const row of cachedOldMembers) {
-            const key = normalizeKey(row?.character_name, row?.character_realm_slug);
-            if (key) oldSet.add(key);
-          }
-
-          const newSet = new Set<string>();
-          for (const m of rosterMembers) {
-            const key = normalizeKey(m?.character?.name, m?.character?.realm?.slug);
-            if (key) newSet.add(key);
-          }
-
-          const sizeOfIntersection = (a: Set<string>, b: Set<string>) => {
-            let count = 0;
-            const [small, big] = a.size <= b.size ? [a, b] : [b, a];
-            for (const v of small) {
-              if (big.has(v)) count++;
-            }
-            return count;
-          };
-
-          const oldCount = oldSet.size;
-          const newCount = newSet.size;
-          const intersection = sizeOfIntersection(oldSet, newSet);
-
-          if (oldCount === 0 || newCount === 0) {
-            return new Response(JSON.stringify({
-              error: 'Admin rename blocked: insufficient member evidence',
-              details: { oldCount, newCount, intersection },
-            }), {
-              status: 412,
-              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-            });
-          }
-
-          const minCount = Math.min(oldCount, newCount);
-          const maxCount = Math.max(oldCount, newCount);
-          const overlapOfSmaller = minCount > 0 ? intersection / minCount : 0;
-          const sizeRatio = maxCount > 0 ? minCount / maxCount : 0;
-
-          const strongOverlap =
-            (minCount < 10
-              ? minCount >= 2 && intersection === minCount && sizeRatio >= 0.7
-              : intersection >= 10 && overlapOfSmaller >= 0.8 && sizeRatio >= 0.7);
-
-          if (!strongOverlap) {
-            return new Response(JSON.stringify({
-              error: 'Admin rename blocked: weak member overlap',
-              details: { oldCount, newCount, intersection, overlapOfSmaller, sizeRatio },
-            }), {
-              status: 412,
-              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-            });
-          }
-        }
-
-        // Store alias best-effort (may fail if old name has been reused by a different guild).
-        const { error: aliasError } = await supabase
-          .from('guild_aliases')
-          .insert({
-            guild_id: guildId,
-            old_name: oldName,
-            server: guild.server,
-            region: guild.region,
-          });
-
-        if (aliasError) {
-          log.info(
-            `Guild alias insert skipped/failed for guild ${sanitizePII(guildId, 'id')} oldName=${sanitizePII(oldName, 'name')}: ${aliasError.message}`
-          );
-        }
-
-        // Update guild name (and faction if reliable)
-        const patch: { name: string; faction?: string } = { name: newName };
-        if (guildData.faction && guildData.faction !== 'UNKNOWN') {
-          patch.faction = String(guildData.faction).toLowerCase();
-        }
-
-        const { error: updateError } = await supabase
-          .from('guilds')
-          .update(patch)
-          .eq('id', guildId);
-
-        if (updateError) {
-          log.error('Failed to update guild name:', updateError);
-          return new Response(JSON.stringify({ error: 'Failed to rename guild' }), {
-            status: 500,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          });
-        }
-
-        // Refresh cached member list for this guild id using the new name roster.
-        await storeFullRosterForGuild(supabase, guildId, newName, guildData.members || []);
-
-        const { data: countsData } = await supabase
-          .rpc('get_guild_member_counts', { p_guild_ids: [guildId] });
-
-        const countsRow = Array.isArray(countsData) ? countsData[0] : null;
-        const cachedMembers = Number(countsRow?.total_count ?? 0);
-        const cachedGuildforceUsers = Number(countsRow?.unique_users ?? 0);
-
-        return new Response(JSON.stringify({
-          success: true,
-          guildId,
-          oldName,
-          newName,
-          cachedMembers,
-          cachedGuildforceUsers,
-          durationMs: Date.now() - startedAt,
-        }), {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      } catch (err) {
-        log.error(`Guild rename failed for guild ${sanitizePII(guildId, 'id')}:`, err);
-        return new Response(JSON.stringify({ error: 'Guild rename failed' }), {
-          status: 500,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-    }
-
-    // Scheduled sync for all users with valid tokens (called by cron or admin)
-    if (path === 'scheduled-sync' && req.method === 'POST') {
-      const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-      
-      // Verify this is a legitimate cron call via secret header, service role key, or admin user
-      const cronSecret = req.headers.get('x-cron-secret');
-      const expectedSecret = Deno.env.get('CRON_SECRET');
-      const authHeader = req.headers.get('Authorization');
-      
-      // Allow calls with:
-      // 1. Valid cron secret header (for pg_cron scheduled jobs)
-      // 2. Exact service role authorization (for admin/manual triggers)
-      // 3. Authenticated admin user (for admin dashboard manual sync)
-      const isServiceRole = authHeader === `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`;
-      const hasValidCronSecret = cronSecret && expectedSecret && cronSecret === expectedSecret;
-      
-      let isAdminUser = false;
-      if (!isServiceRole && !hasValidCronSecret && authHeader?.startsWith('Bearer ')) {
-        // Check if it's an authenticated admin user
-        const token = authHeader.replace('Bearer ', '');
-        const { data: { user } } = await supabase.auth.getUser(token);
-        if (user) {
-          const { data: roles } = await supabase
-            .from('user_roles')
-            .select('role')
-            .eq('user_id', user.id)
-            .eq('role', 'admin')
-            .maybeSingle();
-          isAdminUser = !!roles;
-        }
-      }
-      
-      if (!isServiceRole && !hasValidCronSecret && !isAdminUser) {
-        log.error('Unauthorized scheduled sync attempt', { 
-          hasAuthHeader: !!authHeader, 
-          hasCronSecret: !!cronSecret 
-        });
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-      
-      log.info('Scheduled sync authorized', { 
-        method: isServiceRole ? 'service_role' : (hasValidCronSecret ? 'cron_secret' : 'admin_user')
-      });
-
-      const jobId = crypto.randomUUID();
-      log.info(`Starting scheduled sync job ${jobId} for all users AND all guilds...`);
-
-      const runScheduledSync = async () => {
-        // =====================================================================
-        // PHASE 1: Sync all users with valid tokens (existing behavior)
-        // =====================================================================
-        const { data: validTokens, error: tokensError } = await supabase
-          .from('battlenet_tokens')
-          .select('user_id, access_token')
-          .gt('expires_at', new Date().toISOString());
-
-        if (tokensError) {
-          log.error('Failed to fetch tokens:', tokensError);
-          throw new Error('Failed to fetch tokens');
-        }
-
-        log.info(`Phase 1: Found ${validTokens?.length || 0} users with valid tokens to sync`);
-
-        let usersSynced = 0;
-        let usersErrors = 0;
-
-        for (const tokenRecord of (validTokens || [])) {
-          try {
-            const { data: membership } = await supabase
-              .from('wow_guild_memberships')
-              .select('guild_region')
-              .eq('user_id', tokenRecord.user_id)
-              .limit(1)
-              .maybeSingle();
-
-            const region = getValidRegion(membership?.guild_region);
-
-            await fetchAndStoreCharacters(supabase, tokenRecord.access_token, tokenRecord.user_id, region);
-            usersSynced++;
-            await new Promise(resolve => setTimeout(resolve, 500));
-          } catch (err) {
-            log.error(`Error syncing user ${sanitizePII(tokenRecord.user_id, 'id')}:`, err);
-            usersErrors++;
-          }
-        }
-
-        log.info(`Phase 1 completed: ${usersSynced} users synced, ${usersErrors} errors`);
-
-        // =====================================================================
-        // PHASE 2: Sync all guilds using Game Data API (client credentials)
-        // =====================================================================
-        log.info('Phase 2: Syncing all guilds roster cache using Game Data API...');
-
-        const { data: allGuilds, error: guildsError } = await supabase
-          .from('guilds')
-          .select('id, name, server, region');
-
-        if (guildsError) {
-          log.error('Failed to fetch guilds:', guildsError);
-          // Don't throw: user sync may have succeeded; still report partial
-        }
-
-        let guildsSynced = 0;
-        let guildsSkipped = 0;
-        let guildsErrors = 0;
-
-        for (const guild of (allGuilds || [])) {
-          try {
-            const region = getValidRegion(guild.region);
-            const serverSlug = toRealmSlug(guild.server);
-            const diagnostics = await fetchPublicGuildRosterWithDiagnostics(region, serverSlug, guild.name, guild.server);
-            const rosterData = diagnostics.data;
-
-            if (!rosterData) {
-              const rosterUnavailable =
-                !!diagnostics.guildSummary ||
-                isRosterUnavailableDiagnostics({
-                  failure: diagnostics.failure,
-                  attempts: diagnostics.attempts,
-                });
-
-              if (rosterUnavailable) {
-                if (diagnostics.guildSummary?.faction && diagnostics.guildSummary.faction !== 'UNKNOWN') {
-                  await supabase
-                    .from('guilds')
-                    .update({ faction: diagnostics.guildSummary.faction.toLowerCase() })
-                    .eq('id', guild.id);
-                }
-
-                guildsSkipped++;
-                log.info(
-                  `Skipping roster cache refresh for ${sanitizePII(guild.name, 'name')}: guild summary exists but roster is unavailable`
-                );
-                continue;
-              }
-
-              log.debug(`Failed to fetch public roster for ${sanitizePII(guild.name, 'name')}`);
-              guildsErrors++;
-              continue;
-            }
-
-            if (rosterData.faction && rosterData.faction !== 'UNKNOWN') {
-              await supabase
-                .from('guilds')
-                .update({ faction: rosterData.faction.toLowerCase() })
-                .eq('id', guild.id);
-            }
-
-            await storeFullRosterForGuild(supabase, guild.id, guild.name, rosterData.members);
-            guildsSynced++;
-
-            await new Promise(resolve => setTimeout(resolve, 200));
-          } catch (err) {
-            log.error(`Error syncing guild ${sanitizePII(guild.name, 'name')}:`, err);
-            guildsErrors++;
-          }
-        }
-
-        log.info(`Phase 2 completed: ${guildsSynced} guilds synced, ${guildsSkipped} skipped, ${guildsErrors} errors`);
-        log.info(`Scheduled sync job ${jobId} completed: ${usersSynced} users, ${guildsSynced} guilds`);
-
-        return {
-          success: true,
-          jobId,
-          users: { synced: usersSynced, errors: usersErrors, total: validTokens?.length || 0 },
-          guilds: { synced: guildsSynced, skipped: guildsSkipped, total: allGuilds?.length || 0 },
-        };
-      };
-
-      // If available, run in background so the admin UI doesn't look "stuck"
-      const runtime = getEdgeRuntime();
-      if (typeof runtime?.waitUntil === 'function') {
-        runtime.waitUntil(
-          runScheduledSync().catch((err) => {
-            log.error(`Scheduled sync job ${jobId} failed:`, err);
+          await storeFullRosterForGuild(supabase, guildId, guild.name, rosterData.members || []);
+          rosterSynced = true;
+          reconciliation = await reconcileGuildMembersWithRoster(supabase, guild, requesterUserId);
+        } else if (
+          diagnostics.guildSummary ||
+          isRosterUnavailableDiagnostics({
+            failure: diagnostics.failure,
+            attempts: diagnostics.attempts,
           })
+        ) {
+          rosterUnavailable = true;
+          if (diagnostics.guildSummary?.faction && diagnostics.guildSummary.faction !== 'UNKNOWN') {
+            await supabase
+              .from('guilds')
+              .update({ faction: diagnostics.guildSummary.faction.toLowerCase() })
+              .eq('id', guildId);
+          }
+        }
+      } catch (err) {
+        log.error(`Guild-resync ${jobId}: roster sync failed for guild ${sanitizePII(guild.name, 'name')}`, err);
+      }
+
+      return { rosterSynced, rosterUnavailable, reconciliation };
+    };
+
+    // Run roster reconciliation before long per-member sync to avoid timeouts skipping cleanup.
+    const initialRosterRun = await refreshRosterAndReconcile();
+    const rosterSynced = initialRosterRun.rosterSynced;
+    const rosterUnavailable = initialRosterRun.rosterUnavailable;
+    const reconciliation = initialRosterRun.reconciliation;
+
+    const nowIso = new Date().toISOString();
+    const { data: tokenRows, error: tokenRowsError } = await supabase
+      .from('battlenet_tokens')
+      .select('user_id, access_token, region, expires_at')
+      .in('user_id', memberUserIds.length > 0 ? memberUserIds : ['00000000-0000-0000-0000-000000000000'])
+      .gt('expires_at', nowIso);
+
+    if (tokenRowsError) {
+      log.error(`Guild-resync ${jobId}: failed to fetch tokens`, tokenRowsError);
+      throw new Error('Failed to fetch member tokens');
+    }
+
+    let synced = 0;
+    let errors = 0;
+    for (const tokenRow of (tokenRows || [])) {
+      try {
+        const region = getValidRegion(tokenRow.region);
+        const result = await fetchAndStoreCharacters(
+          supabase,
+          tokenRow.access_token,
+          tokenRow.user_id,
+          region
         );
 
-        return new Response(JSON.stringify({ started: true, jobId }), {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      // Fallback: if background execution is not supported, run inline (previous behavior)
-      try {
-        const result = await runScheduledSync();
-        return new Response(JSON.stringify(result), {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
+        if (result.success) {
+          synced += 1;
+        } else {
+          errors += 1;
+          log.error(
+            `Guild-resync ${jobId}: sync failed for member ${sanitizePII(tokenRow.user_id, 'id')}: ${result.error}`
+          );
+        }
+        await new Promise(resolve => setTimeout(resolve, 200));
       } catch (err) {
-        log.error(`Scheduled sync job ${jobId} failed (inline):`, err);
-        return new Response(JSON.stringify({ error: 'Scheduled sync failed', jobId }), {
-          status: 500,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
+        errors += 1;
+        log.error(`Guild-resync ${jobId}: sync error for member ${sanitizePII(tokenRow.user_id, 'id')}:`, err);
       }
     }
 
+    const totalMembers = memberUserIds.length;
+    const membersWithValidToken = (tokenRows || []).length;
+    const skipped = Math.max(totalMembers - membersWithValidToken, 0);
+
+    log.info(
+      `Guild-resync ${jobId} completed: guild=${sanitizePII(guildId, 'id')}, total=${totalMembers}, synced=${synced}, errors=${errors}, skipped=${skipped}, rosterSynced=${rosterSynced}, reconciledRemoved=${reconciliation.removed}`
+    );
+
+    return {
+      success: true,
+      jobId,
+      guildId,
+      totalMembers,
+      membersWithValidToken,
+      synced,
+      errors,
+      skipped,
+      rosterSynced,
+      rosterUnavailable,
+      reconciliation,
+    };
+  };
+
+  const runtime = getEdgeRuntime();
+  if (typeof runtime?.waitUntil === 'function') {
+    runtime.waitUntil(
+      runGuildResync().catch((err) => {
+        log.error(`Guild-resync job ${jobId} failed:`, err);
+      })
+    );
+
+    return new Response(JSON.stringify({ started: true, jobId, guildId }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  try {
+    const result = await runGuildResync();
+    return new Response(JSON.stringify(result), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  } catch (err) {
+    log.error(`Guild-resync job ${jobId} failed (inline):`, err);
+    return new Response(JSON.stringify({ error: 'Guild sync failed', jobId }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+}
+
+async function getCachedCounts(supabase: ServiceClient, guildId: string) {
+  const { data: countsData } = await supabase
+    .rpc('get_guild_member_counts', { p_guild_ids: [guildId] });
+
+  const countsRow = Array.isArray(countsData) ? countsData[0] : null;
+  const cachedMembers = Number(countsRow?.total_count ?? 0);
+  const cachedGuildforceUsers = Number(countsRow?.unique_users ?? 0);
+  return { cachedMembers, cachedGuildforceUsers };
+}
+
+async function missingRosterResponse(
+  supabase: ServiceClient,
+  guildId: string,
+  diagnostics: Awaited<ReturnType<typeof fetchPublicGuildRosterWithDiagnostics>>,
+  startedAt: number,
+) {
+  const { failure } = diagnostics;
+  const rosterUnavailable =
+    !!diagnostics.guildSummary ||
+    isRosterUnavailableDiagnostics({
+      failure,
+      attempts: diagnostics.attempts,
+    });
+
+  if (rosterUnavailable) {
+    if (diagnostics.guildSummary?.faction && diagnostics.guildSummary.faction !== 'UNKNOWN') {
+      await supabase
+        .from('guilds')
+        .update({ faction: diagnostics.guildSummary.faction.toLowerCase() })
+        .eq('id', guildId);
+    }
+
+    const { cachedMembers, cachedGuildforceUsers } = await getCachedCounts(supabase, guildId);
+
+    return new Response(JSON.stringify({
+      success: true,
+      guildId,
+      cachedMembers,
+      cachedGuildforceUsers,
+      rosterUnavailable: true,
+      durationMs: Date.now() - startedAt,
+      details: {
+        summary: diagnostics.guildSummary ?? null,
+        ...(failure ?? {}),
+        attempts: diagnostics.attempts ?? [],
+      },
+    }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  return new Response(JSON.stringify({
+    error: 'Failed to fetch guild members from Blizzard',
+    details: {
+      ...(failure ?? {}),
+      attempts: diagnostics.attempts ?? [],
+    },
+  }), {
+    status: 502,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+
+}
+
+async function handleGuildCacheSync(req: Request): Promise<Response> {
+  const context = await readGuildSyncRequest(req);
+  if (context instanceof Response) return context;
+  const { supabase, requesterUserId, guild, guildId } = context;
+  const { isOwner, isGM, isAdmin } = await getGuildRoles(supabase, guild, guildId, requesterUserId);
+  if (!isOwner && !isGM && !isAdmin) {
+    return new Response(JSON.stringify({ error: 'Only guild owner, GM, or admin can trigger guild cache sync' }), {
+      status: 403,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const startedAt = Date.now();
+  const guildRegion = getValidRegion(guild.region);
+  const guildServerSlug = toRealmSlug(guild.server);
+
+  try {
+    const diagnostics = await fetchPublicGuildRosterWithDiagnostics(guildRegion, guildServerSlug, guild.name, guild.server);
+    const guildData = diagnostics.data;
+    if (!guildData) {
+      return await missingRosterResponse(supabase, guildId, diagnostics, startedAt);
+    }
+    if (guildData.faction && guildData.faction !== 'UNKNOWN') {
+      await supabase
+        .from('guilds')
+        .update({ faction: guildData.faction.toLowerCase() })
+        .eq('id', guildId);
+    }
+
+    await storeFullRosterForGuild(supabase, guildId, guild.name, guildData.members || []);
+    const { cachedMembers, cachedGuildforceUsers } = await getCachedCounts(supabase, guildId);
+    return new Response(JSON.stringify({
+      success: true,
+      guildId,
+      cachedMembers,
+      cachedGuildforceUsers,
+      durationMs: Date.now() - startedAt,
+    }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  } catch (err) {
+    log.error(`Guild members cache sync failed for guild ${sanitizePII(guild.name, 'name')}:`, err);
+    return new Response(JSON.stringify({ error: 'Guild cache sync failed' }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+}
+
+function renameMemberKey(name: string | null | undefined, realmSlug: string | null | undefined) {
+  const n = String(name ?? '').trim().toLowerCase();
+  const r = String(realmSlug ?? '').trim().toLowerCase();
+  if (!n || n === 'unknown') return null;
+  if (!r || r === 'unknown') return null;
+  return `${n}-${r}`;
+}
+
+async function requesterIsTargetGM(
+  supabase: ServiceClient,
+  requesterUserId: string,
+  rosterMembers: PublicGuildMember[],
+) {
+  try {
+    const { data: requesterChars, error: requesterCharsError } = await supabase
+      .from('wow_characters')
+      .select('name, realm_slug')
+      .eq('user_id', requesterUserId);
+
+    if (requesterCharsError) {
+      log.error('Failed to load requester wow_characters for guild rename validation:', requesterCharsError);
+    } else {
+      const requesterKeys = new Set<string>();
+      for (const ch of (requesterChars || [])) {
+        const key = renameMemberKey(ch?.name, ch?.realm_slug);
+        if (key) requesterKeys.add(key);
+      }
+
+      if (requesterKeys.size > 0) {
+        for (const m of rosterMembers) {
+          const rankIndex = Number(m?.rank ?? 99);
+          if (rankIndex !== 0) continue;
+          const key = renameMemberKey(m?.character?.name, m?.character?.realm?.slug);
+          if (key && requesterKeys.has(key)) {
+            return true;
+          }
+        }
+      }
+    }
+  } catch (err) {
+    log.error('Unexpected error validating requester GM status for guild rename:', err);
+  }
+  return false;
+}
+
+function compareMembershipOverlap(oldCount: number, newCount: number, intersection: number) {
+  const minCount = Math.min(oldCount, newCount);
+  const maxCount = Math.max(oldCount, newCount);
+  const overlapOfSmaller = minCount > 0 ? intersection / minCount : 0;
+  const sizeRatio = maxCount > 0 ? minCount / maxCount : 0;
+
+  const strongOverlap =
+    (minCount < 10
+      ? minCount >= 2 && intersection === minCount && sizeRatio >= 0.7
+      : intersection >= 10 && overlapOfSmaller >= 0.8 && sizeRatio >= 0.7);
+  return { overlapOfSmaller, sizeRatio, strongOverlap };
+}
+
+function sizeOfIntersection(a: Set<string>, b: Set<string>) {
+  let count = 0;
+  const [small, big] = a.size <= b.size ? [a, b] : [b, a];
+  for (const v of small) {
+    if (big.has(v)) count++;
+  }
+  return count;
+}
+
+async function validateAdminRenameOverlap(
+  supabase: ServiceClient,
+  guildId: string,
+  rosterMembers: PublicGuildMember[],
+) {
+  // Admin fallback: require strong overlap between cached old members and the new Blizzard roster.
+  const cachedOldMembers = await fetchAllGuildRosterCacheMembersForOverlap(supabase, guildId);
+  const oldSet = new Set<string>();
+  for (const row of cachedOldMembers) {
+    const key = renameMemberKey(row?.character_name, row?.character_realm_slug);
+    if (key) oldSet.add(key);
+  }
+
+  const newSet = new Set<string>();
+  for (const m of rosterMembers) {
+    const key = renameMemberKey(m?.character?.name, m?.character?.realm?.slug);
+    if (key) newSet.add(key);
+  }
+  const oldCount = oldSet.size;
+  const newCount = newSet.size;
+  const intersection = sizeOfIntersection(oldSet, newSet);
+
+  if (oldCount === 0 || newCount === 0) {
+    return new Response(JSON.stringify({
+      error: 'Admin rename blocked: insufficient member evidence',
+      details: { oldCount, newCount, intersection },
+    }), {
+      status: 412,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const { overlapOfSmaller, sizeRatio, strongOverlap } = compareMembershipOverlap(oldCount, newCount, intersection);
+
+  if (!strongOverlap) {
+    return new Response(JSON.stringify({
+      error: 'Admin rename blocked: weak member overlap',
+      details: { oldCount, newCount, intersection, overlapOfSmaller, sizeRatio },
+    }), {
+      status: 412,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+  return null;
+}
+
+async function validateRenameRoster(
+  supabase: ServiceClient,
+  guildId: string,
+  requesterUserId: string,
+  isAdmin: boolean,
+  guildData: PublicGuildRoster,
+) {
+  // Safety gate:
+  // - Non-admin users must be the *current* GM of the target guild name on Blizzard.
+  //   This prevents former GMs/owners from renaming a guild to a different existing guild name.
+  // - Admin users may proceed, but only when we can establish strong member overlap between the old cached guild
+  //   and the Blizzard roster for the new name (to avoid "disband + new guild" false positives).
+  const rosterMembers = Array.isArray(guildData.members) ? guildData.members : [];
+  if (await requesterIsTargetGM(supabase, requesterUserId, rosterMembers)) return null;
+  if (!isAdmin) {
+    return new Response(JSON.stringify({
+      error: 'Only the current guild owner or GM can confirm a rename',
+    }), {
+      status: 403,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+  return validateAdminRenameOverlap(supabase, guildId, rosterMembers);
+}
+
+async function applyGuildRename(
+  supabase: ServiceClient,
+  guild: SyncGuild,
+  guildId: string,
+  requesterUserId: string,
+  oldName: string,
+  newName: string,
+  isAdmin: boolean,
+) {
+  const startedAt = Date.now();
+  const guildRegion = getValidRegion(guild.region);
+  const guildServerSlug = toRealmSlug(guild.server);
+
+  try {
+    // Validate that Blizzard recognizes the guild with the new name (and fetch members for cache refresh).
+    const diagnostics = await fetchPublicGuildRosterWithDiagnostics(guildRegion, guildServerSlug, newName, guild.server);
+    const guildData = diagnostics.data;
+    const failure = diagnostics.failure;
+    if (!guildData) {
+      return new Response(JSON.stringify({
+        error: 'Failed to fetch guild members from Blizzard',
+        details: {
+          ...(failure ?? {}),
+          attempts: diagnostics.attempts ?? [],
+          realmSlug: guildServerSlug,
+        },
+      }), {
+        status: 502,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const rejection = await validateRenameRoster(supabase, guildId, requesterUserId, isAdmin, guildData);
+    if (rejection) return rejection;
+    // Store alias best-effort (may fail if old name has been reused by a different guild).
+    const { error: aliasError } = await supabase
+      .from('guild_aliases')
+      .insert({
+        guild_id: guildId,
+        old_name: oldName,
+        server: guild.server,
+        region: guild.region,
+      });
+
+    if (aliasError) {
+      log.info(
+        `Guild alias insert skipped/failed for guild ${sanitizePII(guildId, 'id')} oldName=${sanitizePII(oldName, 'name')}: ${aliasError.message}`
+      );
+    }
+
+    // Update guild name (and faction if reliable)
+    const patch: { name: string; faction?: string } = { name: newName };
+    if (guildData.faction && guildData.faction !== 'UNKNOWN') {
+      patch.faction = String(guildData.faction).toLowerCase();
+    }
+
+    const { error: updateError } = await supabase
+      .from('guilds')
+      .update(patch)
+      .eq('id', guildId);
+
+    if (updateError) {
+      log.error('Failed to update guild name:', updateError);
+      return new Response(JSON.stringify({ error: 'Failed to rename guild' }), {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    // Refresh cached member list for this guild id using the new name roster.
+    await storeFullRosterForGuild(supabase, guildId, newName, guildData.members || []);
+    const { cachedMembers, cachedGuildforceUsers } = await getCachedCounts(supabase, guildId);
+    return new Response(JSON.stringify({
+      success: true,
+      guildId,
+      oldName,
+      newName,
+      cachedMembers,
+      cachedGuildforceUsers,
+      durationMs: Date.now() - startedAt,
+    }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  } catch (err) {
+    log.error(`Guild rename failed for guild ${sanitizePII(guildId, 'id')}:`, err);
+    return new Response(JSON.stringify({ error: 'Guild rename failed' }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+}
+
+async function handleGuildRename(req: Request): Promise<Response> {
+  const authHeader = req.headers.get('Authorization');
+  if (!authHeader) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const payload = await req.json().catch(() => ({}));
+  const guildId = typeof payload?.guildId === 'string' ? payload.guildId : '';
+  const newName = typeof payload?.newName === 'string' ? payload.newName.trim() : '';
+  if (!guildId) {
+    return new Response(JSON.stringify({ error: 'Missing guildId' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+  if (!newName) {
+    return new Response(JSON.stringify({ error: 'Missing newName' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const context = await resolveSyncGuild(authHeader, guildId);
+  if (context instanceof Response) return context;
+  const { supabase, requesterUserId, guild } = context;
+
+  const oldName = String(guild.name || '').trim();
+  if (oldName.toLowerCase() === newName.toLowerCase()) {
+    return new Response(JSON.stringify({ error: 'New name is the same as current name' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const { isOwner, isGM, isAdmin } = await getGuildRoles(supabase, guild, guildId, requesterUserId);
+
+  if (!isOwner && !isGM && !isAdmin) {
+    return new Response(JSON.stringify({ error: 'Only guild owner, GM, or admin can rename guild' }), {
+      status: 403,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  // Avoid breaking the unique key (region, server, name).
+  const { data: conflictGuild } = await supabase
+    .from('guilds')
+    .select('id')
+    .eq('region', guild.region)
+    .eq('server', guild.server)
+    .eq('name', newName)
+    .maybeSingle();
+
+  if (conflictGuild && conflictGuild.id !== guildId) {
+    return new Response(JSON.stringify({ error: 'Guild name already exists on this realm', conflictGuildId: conflictGuild.id }), {
+      status: 409,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  return applyGuildRename(supabase, guild, guildId, requesterUserId, oldName, newName, isAdmin);
+}
+
+async function syncUsersWithValidTokens(supabase: ServiceClient) {
+  const { data: validTokens, error: tokensError } = await supabase
+    .from('battlenet_tokens')
+    .select('user_id, access_token')
+    .gt('expires_at', new Date().toISOString());
+
+  if (tokensError) {
+    log.error('Failed to fetch tokens:', tokensError);
+    throw new Error('Failed to fetch tokens');
+  }
+
+  log.info(`Phase 1: Found ${validTokens?.length || 0} users with valid tokens to sync`);
+
+  let usersSynced = 0;
+  let usersErrors = 0;
+
+  for (const tokenRecord of (validTokens || [])) {
+    try {
+      const { data: membership } = await supabase
+        .from('wow_guild_memberships')
+        .select('guild_region')
+        .eq('user_id', tokenRecord.user_id)
+        .limit(1)
+        .maybeSingle();
+
+      const region = getValidRegion(membership?.guild_region);
+
+      await fetchAndStoreCharacters(supabase, tokenRecord.access_token, tokenRecord.user_id, region);
+      usersSynced++;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    } catch (err) {
+      log.error(`Error syncing user ${sanitizePII(tokenRecord.user_id, 'id')}:`, err);
+      usersErrors++;
+    }
+  }
+
+  log.info(`Phase 1 completed: ${usersSynced} users synced, ${usersErrors} errors`);
+  return { usersSynced, usersErrors, total: validTokens?.length || 0 };
+}
+
+async function syncAllGuildRosters(supabase: ServiceClient) {
+  log.info('Phase 2: Syncing all guilds roster cache using Game Data API...');
+
+  const { data: allGuilds, error: guildsError } = await supabase
+    .from('guilds')
+    .select('id, name, server, region');
+
+  if (guildsError) {
+    log.error('Failed to fetch guilds:', guildsError);
+    // Don't throw: user sync may have succeeded; still report partial
+  }
+
+  let guildsSynced = 0;
+  let guildsSkipped = 0;
+  let guildsErrors = 0;
+
+  for (const guild of (allGuilds || [])) {
+    try {
+      const region = getValidRegion(guild.region);
+      const serverSlug = toRealmSlug(guild.server);
+      const diagnostics = await fetchPublicGuildRosterWithDiagnostics(region, serverSlug, guild.name, guild.server);
+      const rosterData = diagnostics.data;
+
+      if (!rosterData) {
+        const rosterUnavailable =
+          !!diagnostics.guildSummary ||
+          isRosterUnavailableDiagnostics({
+            failure: diagnostics.failure,
+            attempts: diagnostics.attempts,
+          });
+
+        if (rosterUnavailable) {
+          if (diagnostics.guildSummary?.faction && diagnostics.guildSummary.faction !== 'UNKNOWN') {
+            await supabase
+              .from('guilds')
+              .update({ faction: diagnostics.guildSummary.faction.toLowerCase() })
+              .eq('id', guild.id);
+          }
+
+          guildsSkipped++;
+          log.info(
+            `Skipping roster cache refresh for ${sanitizePII(guild.name, 'name')}: guild summary exists but roster is unavailable`
+          );
+          continue;
+        }
+
+        log.debug(`Failed to fetch public roster for ${sanitizePII(guild.name, 'name')}`);
+        guildsErrors++;
+        continue;
+      }
+
+      if (rosterData.faction && rosterData.faction !== 'UNKNOWN') {
+        await supabase
+          .from('guilds')
+          .update({ faction: rosterData.faction.toLowerCase() })
+          .eq('id', guild.id);
+      }
+
+      await storeFullRosterForGuild(supabase, guild.id, guild.name, rosterData.members);
+      guildsSynced++;
+
+      await new Promise(resolve => setTimeout(resolve, 200));
+    } catch (err) {
+      log.error(`Error syncing guild ${sanitizePII(guild.name, 'name')}:`, err);
+      guildsErrors++;
+    }
+  }
+
+  log.info(`Phase 2 completed: ${guildsSynced} guilds synced, ${guildsSkipped} skipped, ${guildsErrors} errors`);
+  return { guildsSynced, guildsSkipped, total: allGuilds?.length || 0 };
+}
+
+async function handleScheduledSync(req: Request): Promise<Response> {
+  const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+  // Verify this is a legitimate cron call via secret header, service role key, or admin user
+  const cronSecret = req.headers.get('x-cron-secret');
+  const expectedSecret = Deno.env.get('CRON_SECRET');
+  const authHeader = req.headers.get('Authorization');
+
+  // Allow calls with:
+  // 1. Valid cron secret header (for pg_cron scheduled jobs)
+  // 2. Exact service role authorization (for admin/manual triggers)
+  // 3. Authenticated admin user (for admin dashboard manual sync)
+  const isServiceRole = authHeader === `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`;
+  const hasValidCronSecret = cronSecret && expectedSecret && cronSecret === expectedSecret;
+
+  let isAdminUser = false;
+  if (!isServiceRole && !hasValidCronSecret && authHeader?.startsWith('Bearer ')) {
+    // Check if it's an authenticated admin user
+    const token = authHeader.replace('Bearer ', '');
+    const { data: { user } } = await supabase.auth.getUser(token);
+    if (user) {
+      const { data: roles } = await supabase
+        .from('user_roles')
+        .select('role')
+        .eq('user_id', user.id)
+        .eq('role', 'admin')
+        .maybeSingle();
+      isAdminUser = !!roles;
+    }
+  }
+
+  if (!isServiceRole && !hasValidCronSecret && !isAdminUser) {
+    log.error('Unauthorized scheduled sync attempt', {
+      hasAuthHeader: !!authHeader,
+      hasCronSecret: !!cronSecret
+    });
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  log.info('Scheduled sync authorized', {
+    method: isServiceRole ? 'service_role' : (hasValidCronSecret ? 'cron_secret' : 'admin_user')
+  });
+
+  const jobId = crypto.randomUUID();
+  log.info(`Starting scheduled sync job ${jobId} for all users AND all guilds...`);
+
+  const runScheduledSync = async () => {
+    const { usersSynced, usersErrors, total: totalUsers } = await syncUsersWithValidTokens(supabase);
+    const { guildsSynced, guildsSkipped, total: totalGuilds } = await syncAllGuildRosters(supabase);
+    log.info(`Scheduled sync job ${jobId} completed: ${usersSynced} users, ${guildsSynced} guilds`);
+
+    return {
+      success: true,
+      jobId,
+      users: { synced: usersSynced, errors: usersErrors, total: totalUsers },
+      guilds: { synced: guildsSynced, skipped: guildsSkipped, total: totalGuilds },
+    };
+  };
+
+  // If available, run in background so the admin UI doesn't look "stuck"
+  const runtime = getEdgeRuntime();
+  if (typeof runtime?.waitUntil === 'function') {
+    runtime.waitUntil(
+      runScheduledSync().catch((err) => {
+        log.error(`Scheduled sync job ${jobId} failed:`, err);
+      })
+    );
+
+    return new Response(JSON.stringify({ started: true, jobId }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  // Fallback: if background execution is not supported, run inline (previous behavior)
+  try {
+    const result = await runScheduledSync();
+    return new Response(JSON.stringify(result), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  } catch (err) {
+    log.error(`Scheduled sync job ${jobId} failed (inline):`, err);
+    return new Response(JSON.stringify({ error: 'Scheduled sync failed', jobId }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+}
+
+Deno.serve(async (req) => {
+  // Handle CORS preflight requests
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  const url = new URL(req.url);
+  const path = url.pathname.split('/').pop();
+
+  try {
+    if (req.method === 'GET' && path === 'characters') return await handleCharacters(req);
+    if (req.method === 'POST') {
+      switch (path) {
+        case 'diagnostic': return await handleDiagnostic(req);
+        case 'auth-url': return await handleAuthUrl(req);
+        case 'login': return await handleLogin(req);
+        case 'callback': return await handleLinkCallback(req);
+        case 'resync': return await handleUserResync(req);
+        case 'guild-resync': return await handleGuildResync(req);
+        case 'guild-members-cache-sync': return await handleGuildCacheSync(req);
+        case 'guild-rename': return await handleGuildRename(req);
+        case 'scheduled-sync': return await handleScheduledSync(req);
+      }
+    }
     return new Response(JSON.stringify({ error: 'Not found' }), {
       status: 404,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -2866,10 +2866,47 @@ function dedupeRosterEntries<T extends RosterKeyFields>(rosterData: T[]) {
   return Array.from(rosterMap.values());
 }
 
+function buildRosterEntry(
+  member: PublicGuildMember,
+  guildId: string,
+  guildRealmSlug: string,
+  charMap: Map<string, { id: string; user_id: string }>,
+) {
+  const character = member.character;
+  const charName = character?.name || 'Unknown';
+  const realm = character?.realm ?? {};
+  const charRealm = realm.name || realm.slug || guildRealmSlug;
+  const charRealmSlug = realm.slug || guildRealmSlug;
+  const charClassId = character?.playable_class?.id || 0;
+  const charLevel = character?.level || 1;
+  const rankIndex = member.rank ?? 99;
+  const isGM = rankIndex === 0;
+
+  // Try to match with an existing Guildforce user
+  const charKey = `${charName.toLowerCase()}-${charRealmSlug.toLowerCase()}`;
+  const matchedChar = charMap.get(charKey);
+
+  return {
+    guild_id: guildId,
+    character_name: charName,
+    character_realm: charRealm,
+    character_realm_slug: charRealmSlug,
+    character_class_id: charClassId,
+    character_level: charLevel,
+    rank_index: rankIndex,
+    rank_name: isGM ? 'Guild Master' : `Rank ${rankIndex}`,
+    is_guild_master: isGM,
+    matched_user_id: matchedChar?.user_id || null,
+    matched_character_id: matchedChar?.id || null,
+    updated_at: new Date().toISOString(),
+  };
+
+}
+
 /**
  * Stores the full guild roster in guild_roster_cache table.
  * This allows showing all WoW guild members, even those not on Guildforce yet.
- * 
+ *
  * @param supabase - Supabase client
  * @param guildName - Guild name
  * @param guildRealmSlug - Guild realm slug
@@ -2919,35 +2956,7 @@ async function storeFullRoster(
     }
 
     // Prepare roster data
-    const rosterData = rosterMembers.map((member) => {
-      const charName = member.character?.name || 'Unknown';
-      const charRealm = member.character?.realm?.name || member.character?.realm?.slug || guildRealmSlug;
-      const charRealmSlug = member.character?.realm?.slug || guildRealmSlug;
-      const charClassId = member.character?.playable_class?.id || 0;
-      const charLevel = member.character?.level || 1;
-      const rankIndex = member.rank ?? 99;
-      const isGM = rankIndex === 0;
-
-      // Try to match with an existing Guildforce user
-      const charKey = `${charName.toLowerCase()}-${charRealmSlug.toLowerCase()}`;
-      const matchedChar = charMap.get(charKey);
-
-      return {
-        guild_id: guildId,
-        character_name: charName,
-        character_realm: charRealm,
-        character_realm_slug: charRealmSlug,
-        character_class_id: charClassId,
-        character_level: charLevel,
-        rank_index: rankIndex,
-        rank_name: isGM ? 'Guild Master' : `Rank ${rankIndex}`,
-        is_guild_master: isGM,
-        matched_user_id: matchedChar?.user_id || null,
-        matched_character_id: matchedChar?.id || null,
-        updated_at: new Date().toISOString(),
-      };
-    });
-
+    const rosterData = rosterMembers.map((member) => buildRosterEntry(member, guildId, guildRealmSlug, charMap));
     const dedupedRosterData = dedupeRosterEntries(rosterData);
     const incomingRosterKeys = new Set(
       dedupedRosterData.map(row => buildCharacterKey(row.character_name, row.character_realm_slug))
@@ -3008,7 +3017,7 @@ async function storeFullRoster(
 /**
  * Stores guild roster for scheduled sync - simplified version that takes guild_id directly.
  * Used by the scheduled-sync endpoint to update rosters for all guilds.
- * 
+ *
  * @param supabase - Supabase client
  * @param guildId - App guild ID
  * @param guildName - Guild name (for logging)
@@ -3039,35 +3048,7 @@ async function storeFullRosterForGuild(
     }
 
     // Prepare roster data
-    const rosterData = rosterMembers.map((member) => {
-      const charName = member.character?.name || 'Unknown';
-      const charRealm = member.character?.realm?.name || member.character?.realm?.slug || 'unknown';
-      const charRealmSlug = member.character?.realm?.slug || 'unknown';
-      const charClassId = member.character?.playable_class?.id || 0;
-      const charLevel = member.character?.level || 1;
-      const rankIndex = member.rank ?? 99;
-      const isGM = rankIndex === 0;
-
-      // Try to match with an existing Guildforce user
-      const charKey = `${charName.toLowerCase()}-${charRealmSlug.toLowerCase()}`;
-      const matchedChar = charMap.get(charKey);
-
-      return {
-        guild_id: guildId,
-        character_name: charName,
-        character_realm: charRealm,
-        character_realm_slug: charRealmSlug,
-        character_class_id: charClassId,
-        character_level: charLevel,
-        rank_index: rankIndex,
-        rank_name: isGM ? 'Guild Master' : `Rank ${rankIndex}`,
-        is_guild_master: isGM,
-        matched_user_id: matchedChar?.user_id || null,
-        matched_character_id: matchedChar?.id || null,
-        updated_at: new Date().toISOString(),
-      };
-    });
-
+    const rosterData = rosterMembers.map((member) => buildRosterEntry(member, guildId, 'unknown', charMap));
     const dedupedRosterData = dedupeRosterEntries(rosterData);
     const incomingRosterKeys = new Set(
       dedupedRosterData.map(row => buildCharacterKey(row.character_name, row.character_realm_slug))
@@ -3219,6 +3200,146 @@ async function claimOrphanGuildOwnerFromRosterMatch(
   }
 }
 
+function indexUserCharacters(wowCharacters: Array<{ user_id: string; name: string; realm_slug: string }> | null) {
+  const userCharacterKeys = new Map<string, Set<string>>();
+  for (const char of (wowCharacters || [])) {
+    if (!char?.user_id || !char?.name || !char?.realm_slug) continue;
+    if (!userCharacterKeys.has(char.user_id)) {
+      userCharacterKeys.set(char.user_id, new Set<string>());
+    }
+    userCharacterKeys.get(char.user_id)!.add(buildCharacterKey(char.name, char.realm_slug));
+  }
+  return userCharacterKeys;
+}
+
+async function loadMembershipEvidence(
+  supabase: ServiceClient,
+  guild: Pick<SyncGuild, 'name' | 'server'>,
+  memberUserIds: string[],
+) {
+  const nowIso = new Date().toISOString();
+  const { data: validTokenRows, error: validTokenError } = await supabase
+    .from('battlenet_tokens')
+    .select('user_id')
+    .in('user_id', memberUserIds)
+    .gt('expires_at', nowIso);
+
+  if (validTokenError) {
+    log.error('Failed to load valid battlenet_tokens for reconciliation:', validTokenError);
+    return null;
+  }
+
+  const validTokenUserIds = new Set(
+    (validTokenRows || []).map((row: { user_id: string }) => row.user_id)
+  );
+
+  const { data: wowCharacters, error: wowCharsError } = await supabase
+    .from('wow_characters')
+    .select('user_id, name, realm_slug')
+    .in('user_id', memberUserIds);
+
+  if (wowCharsError) {
+    log.error('Failed to load wow_characters for reconciliation:', wowCharsError);
+    return null;
+  }
+
+  const userCharacterKeys = indexUserCharacters(wowCharacters);
+
+  const guildServerSlug = toRealmSlug(guild.server);
+  const { data: wowGuildMemberships, error: wowMembershipError } = await supabase
+    .from('wow_guild_memberships')
+    .select('user_id')
+    .ilike('guild_name', guild.name)
+    .ilike('guild_realm_slug', guildServerSlug);
+
+  if (wowMembershipError) {
+    log.error('Failed to load wow_guild_memberships for reconciliation:', wowMembershipError);
+    return null;
+  }
+
+  const wowMembershipUserIds = new Set(
+    (wowGuildMemberships || []).map((row: { user_id: string }) => row.user_id)
+  );
+  return { validTokenUserIds, userCharacterKeys, wowMembershipUserIds };
+}
+
+function getDepartureCandidates(
+  members: Array<{ id: string; user_id: string; role: string }>,
+  guild: Pick<SyncGuild, 'owner_id'>,
+  requesterUserId: string,
+  rosterKeySet: Set<string>,
+  evidence: NonNullable<Awaited<ReturnType<typeof loadMembershipEvidence>>>,
+) {
+  const { validTokenUserIds, userCharacterKeys, wowMembershipUserIds } = evidence;
+  const candidates: Array<{ id: string; user_id: string; role: string }> = [];
+  let skipped = 0;
+
+  for (const member of members) {
+    if (!member?.id || !member?.user_id) {
+      skipped += 1;
+      continue;
+    }
+
+    if (member.user_id === requesterUserId || guild.owner_id === member.user_id || member.role === 'gm') {
+      skipped += 1;
+      continue;
+    }
+
+    const charKeys = userCharacterKeys.get(member.user_id);
+    const hasAnyCharacterData = !!charKeys && charKeys.size > 0;
+    const hasValidToken = validTokenUserIds.has(member.user_id);
+    const hasRosterCharacterMatch = !!charKeys && Array.from(charKeys).some(charKey => rosterKeySet.has(charKey));
+    const hasWowMembership = wowMembershipUserIds.has(member.user_id);
+
+    if (hasValidToken || !hasAnyCharacterData) {
+      skipped += 1;
+      continue;
+    }
+
+    if (!hasRosterCharacterMatch && !hasWowMembership) {
+      candidates.push({
+        id: member.id,
+        user_id: member.user_id,
+        role: member.role,
+      });
+    }
+  }
+  return { candidates, skipped };
+}
+
+async function removeDepartures(
+  supabase: ServiceClient,
+  guild: Pick<SyncGuild, 'id'>,
+  candidates: Array<{ id: string; user_id: string }>,
+) {
+  let removed = 0;
+  for (const candidate of candidates) {
+    const { error: wishesDeleteError } = await supabase
+      .from('class_wishes')
+      .delete()
+      .eq('guild_id', guild.id)
+      .eq('user_id', candidate.user_id);
+
+    if (wishesDeleteError) {
+      log.error('Failed to delete wishes during guild reconciliation:', wishesDeleteError);
+      continue;
+    }
+
+    const { error: memberDeleteError } = await supabase
+      .from('guild_members')
+      .delete()
+      .eq('id', candidate.id);
+
+    if (memberDeleteError) {
+      log.error('Failed to delete guild member during guild reconciliation:', memberDeleteError);
+      continue;
+    }
+
+    removed += 1;
+  }
+  return removed;
+}
+
 /**
  * Safely reconciles app guild membership against the latest roster cache.
  * A member is removed only when we cannot find any evidence that they are still in the guild:
@@ -3284,118 +3405,13 @@ async function reconcileGuildMembersWithRoster(
     if (memberUserIds.length === 0) {
       return { removed: 0, skipped: members.length, candidates: 0 };
     }
+    const evidence = await loadMembershipEvidence(supabase, guild, memberUserIds);
+    if (!evidence) return { removed: 0, skipped: members.length, candidates: 0 };
 
-    const nowIso = new Date().toISOString();
-    const { data: validTokenRows, error: validTokenError } = await supabase
-      .from('battlenet_tokens')
-      .select('user_id')
-      .in('user_id', memberUserIds)
-      .gt('expires_at', nowIso);
-
-    if (validTokenError) {
-      log.error('Failed to load valid battlenet_tokens for reconciliation:', validTokenError);
-      return { removed: 0, skipped: members.length, candidates: 0 };
-    }
-
-    const validTokenUserIds = new Set(
-      (validTokenRows || []).map((row: { user_id: string }) => row.user_id)
+    const { candidates, skipped } = getDepartureCandidates(
+      members, guild, requesterUserId, rosterKeySet, evidence,
     );
-
-    const { data: wowCharacters, error: wowCharsError } = await supabase
-      .from('wow_characters')
-      .select('user_id, name, realm_slug')
-      .in('user_id', memberUserIds);
-
-    if (wowCharsError) {
-      log.error('Failed to load wow_characters for reconciliation:', wowCharsError);
-      return { removed: 0, skipped: members.length, candidates: 0 };
-    }
-
-    const userCharacterKeys = new Map<string, Set<string>>();
-    for (const char of (wowCharacters || [])) {
-      if (!char?.user_id || !char?.name || !char?.realm_slug) continue;
-      if (!userCharacterKeys.has(char.user_id)) {
-        userCharacterKeys.set(char.user_id, new Set<string>());
-      }
-      userCharacterKeys.get(char.user_id)!.add(buildCharacterKey(char.name, char.realm_slug));
-    }
-
-    const guildServerSlug = toRealmSlug(guild.server);
-    const { data: wowGuildMemberships, error: wowMembershipError } = await supabase
-      .from('wow_guild_memberships')
-      .select('user_id')
-      .ilike('guild_name', guild.name)
-      .ilike('guild_realm_slug', guildServerSlug);
-
-    if (wowMembershipError) {
-      log.error('Failed to load wow_guild_memberships for reconciliation:', wowMembershipError);
-      return { removed: 0, skipped: members.length, candidates: 0 };
-    }
-
-    const wowMembershipUserIds = new Set(
-      (wowGuildMemberships || []).map((row: { user_id: string }) => row.user_id)
-    );
-
-    const candidates: Array<{ id: string; user_id: string; role: string }> = [];
-    let skipped = 0;
-
-    for (const member of members) {
-      if (!member?.id || !member?.user_id) {
-        skipped += 1;
-        continue;
-      }
-
-      if (member.user_id === requesterUserId || guild.owner_id === member.user_id || member.role === 'gm') {
-        skipped += 1;
-        continue;
-      }
-
-      const charKeys = userCharacterKeys.get(member.user_id);
-      const hasAnyCharacterData = !!charKeys && charKeys.size > 0;
-      const hasValidToken = validTokenUserIds.has(member.user_id);
-      const hasRosterCharacterMatch = !!charKeys && Array.from(charKeys).some(charKey => rosterKeySet.has(charKey));
-      const hasWowMembership = wowMembershipUserIds.has(member.user_id);
-
-      if (hasValidToken || !hasAnyCharacterData) {
-        skipped += 1;
-        continue;
-      }
-
-      if (!hasRosterCharacterMatch && !hasWowMembership) {
-        candidates.push({
-          id: member.id,
-          user_id: member.user_id,
-          role: member.role,
-        });
-      }
-    }
-
-    let removed = 0;
-    for (const candidate of candidates) {
-      const { error: wishesDeleteError } = await supabase
-        .from('class_wishes')
-        .delete()
-        .eq('guild_id', guild.id)
-        .eq('user_id', candidate.user_id);
-
-      if (wishesDeleteError) {
-        log.error('Failed to delete wishes during guild reconciliation:', wishesDeleteError);
-        continue;
-      }
-
-      const { error: memberDeleteError } = await supabase
-        .from('guild_members')
-        .delete()
-        .eq('id', candidate.id);
-
-      if (memberDeleteError) {
-        log.error('Failed to delete guild member during guild reconciliation:', memberDeleteError);
-        continue;
-      }
-
-      removed += 1;
-    }
-
+    const removed = await removeDepartures(supabase, guild, candidates);
     if (removed > 0 || candidates.length > 0) {
       log.info(
         `Guild reconciliation for ${sanitizePII(guild.id, 'id')}: candidates=${candidates.length}, removed=${removed}, skipped=${skipped}`
@@ -3409,11 +3425,725 @@ async function reconcileGuildMembersWithRoster(
   }
 }
 
+type SyncedCharacter = Pick<Database['public']['Tables']['wow_characters']['Row'], 'id' | 'name' | 'realm_slug'>;
+
+interface CharacterGuild {
+  name: string;
+  realmName: string;
+  realmSlug: string;
+  faction: string;
+  characterIds: string[];
+}
+
+function collectCharacters(accounts: NonNullable<WoWProfile['wow_accounts']>) {
+  log.debug(`Found ${accounts.length} WoW account(s)`);
+
+  const characters: CharacterData[] = [];
+  // Flatten all characters from all WoW accounts
+  for (const account of accounts) {
+    log.debug(`Processing WoW account ID: ${account.id}, characters count: ${account.characters?.length || 0}`);
+
+    if (!account.characters || account.characters.length === 0) {
+      continue;
+    }
+
+    for (const char of account.characters) {
+      const name = char.name;
+      const realm = char.realm?.name || char.realm?.slug || 'Unknown';
+      const realmSlug = char.realm?.slug || 'unknown';
+      const classId = char.playable_class?.id || 0;
+      const level = char.level || 0;
+
+      if (name) {
+        characters.push({
+          name,
+          realm,
+          realmSlug,
+          classId,
+          level,
+        });
+      }
+    }
+  }
+
+  // Sort by level descending
+  characters.sort((a, b) => b.level - a.level);
+  log.info(`Total characters found: ${characters.length}`);
+  return characters;
+}
+
+async function getPreviousMainKey(supabase: ServiceClient, userId: string) {
+  // Resolve previous main character key before deletion.
+  // Priority:
+  // 1) profiles.main_character_name (user-selected canonical value),
+  // 2) wow_characters where is_main=true (fallback).
+  const { data: profileMainRow } = await supabase
+    .from('profiles')
+    .select('main_character_name')
+    .eq('id', userId)
+    .maybeSingle();
+
+  let previousMainKey: string | null = null;
+  const profileMainCharacterName = typeof profileMainRow?.main_character_name === 'string'
+    ? profileMainRow.main_character_name.trim()
+    : '';
+
+  if (profileMainCharacterName) {
+    const separatorIndex = profileMainCharacterName.indexOf('-');
+    if (separatorIndex > 0 && separatorIndex < profileMainCharacterName.length - 1) {
+      const profileMainName = profileMainCharacterName.slice(0, separatorIndex);
+      const profileMainRealmSlug = profileMainCharacterName.slice(separatorIndex + 1);
+      previousMainKey = buildCharacterKey(profileMainName, profileMainRealmSlug);
+    }
+  }
+
+  if (!previousMainKey) {
+    const { data: currentMainRows, error: mainError } = await supabase
+      .from('wow_characters')
+      .select('name, realm_slug')
+      .eq('user_id', userId)
+      .eq('is_main', true);
+
+    if (mainError) {
+      log.info('Note: No current main character found (new user or first sync)');
+    } else if (currentMainRows && currentMainRows.length > 0) {
+      if (currentMainRows.length > 1) {
+        log.info(`Multiple main characters found for user ${sanitizePII(userId, 'id')}, using first row`);
+      }
+      previousMainKey = buildCharacterKey(currentMainRows[0].name, currentMainRows[0].realm_slug);
+    }
+  }
+
+  if (previousMainKey) {
+    log.debug(`Previous main character: ${previousMainKey}`);
+  }
+  return previousMainKey;
+}
+
+async function replaceCharacterRows(
+  supabase: ServiceClient,
+  userId: string,
+  characters: CharacterData[],
+  previousMainKey: string | null,
+) {
+  // Snapshot IDs so a concurrent sync cannot cause us to prune a newly inserted row.
+  const { data: previousRows, error: previousError } = await supabase
+    .from('wow_characters')
+    .select('id')
+    .eq('user_id', userId);
+  if (previousError || !previousRows) throw new Error('Failed to read previous characters');
+
+  // Insert characters - preserve previous main if it exists, otherwise default to highest level
+  const insertData = characters.map((char, index) => {
+    const charKey = buildCharacterKey(char.name, char.realmSlug);
+
+    // Preserve previous main if it exists in the new character list
+    const isMain = previousMainKey
+      ? charKey === previousMainKey
+      : index === 0;
+
+    return {
+      user_id: userId,
+      name: char.name,
+      realm: char.realm,
+      realm_slug: char.realmSlug,
+      class_id: char.classId,
+      level: char.level,
+      is_main: isMain,
+    };
+  });
+
+  // Ensure at least one character is main (fallback if previous main was deleted from Battle.net)
+  const hasMain = insertData.some(c => c.is_main);
+  if (!hasMain && insertData.length > 0) {
+    insertData[0].is_main = true;
+    log.info('Previous main character no longer exists on Battle.net, defaulting to highest level');
+  }
+
+  // Use upsert to handle race conditions (parallel syncs)
+  const { data: insertedChars, error: charError } = await supabase
+    .from('wow_characters')
+    .upsert(insertData, {
+      onConflict: 'user_id,name,realm_slug',
+      ignoreDuplicates: false
+    })
+    .select('id, name, realm_slug');
+
+  if (charError) {
+    log.error('Failed to upsert characters:', charError);
+    return null;
+  }
+  const persisted = await reloadCharacterRows(supabase, userId, insertData, insertedChars);
+  const syncChars = verifiedCharacterRows(insertData, persisted);
+  if (!syncChars) throw new Error('Incomplete character write');
+  const currentIds = new Set(syncChars.map(row => row.id));
+  const obsoleteIds = previousRows.map(row => row.id).filter(id => !currentIds.has(id));
+  if (obsoleteIds.length > 0) {
+    await supabase.from('guild_roster_cache')
+      .update({ matched_character_id: null, matched_user_id: null })
+      .in('matched_character_id', obsoleteIds).throwOnError();
+    // Corresponding wow_guild_memberships are removed by ON DELETE CASCADE.
+    await supabase.from('wow_characters').delete()
+      .eq('user_id', userId).in('id', obsoleteIds).throwOnError();
+  }
+  return { insertData, syncChars };
+}
+
+async function reloadCharacterRows(
+  supabase: ServiceClient,
+  userId: string,
+  insertData: Array<{ name: string; realm_slug: string }>,
+  insertedChars: SyncedCharacter[] | null,
+) {
+  const insertedCount = insertedChars?.length ?? 0;
+  log.info(
+    `Successfully saved ${insertData.length} characters to database (upsert returned ${insertedCount})`
+  );
+  if (insertedCount !== insertData.length) {
+    const insertedKeys = new Set(
+      (insertedChars ?? []).map(
+        char => `${char.name.toLowerCase()}-${char.realm_slug.toLowerCase()}`
+      )
+    );
+    const missingKeys = insertData
+      .map(char => `${char.name.toLowerCase()}-${char.realm_slug.toLowerCase()}`)
+      .filter(charKey => !insertedKeys.has(charKey));
+    if (missingKeys.length > 0) {
+      log.warn(
+        `Upsert returned fewer characters than expected. Missing keys: ${missingKeys.length}`
+      );
+    }
+  }
+
+  // Do not rely only on upsert return payload for downstream matching. Depending on
+  // PostgREST behavior, upsert can return fewer rows than provided input.
+  const { data: persistedChars, error: persistedCharsError } = await supabase
+    .from('wow_characters')
+    .select('id, name, realm_slug')
+    .eq('user_id', userId);
+
+  if (persistedCharsError) {
+    log.warn(`Failed to reload persisted characters after upsert: ${persistedCharsError.message}`);
+  }
+
+  const syncChars = (persistedChars && persistedChars.length > 0)
+    ? persistedChars
+    : (insertedChars || []);
+  return syncChars;
+}
+
+async function syncMainCharacter(
+  supabase: ServiceClient,
+  userId: string,
+  insertData: Array<{ is_main: boolean; name: string; realm_slug: string }>,
+) {
+  // Sync profiles.main_character_name if not already set
+  const mainChar = insertData.find(c => c.is_main);
+  if (mainChar) {
+    const mainCharName = `${mainChar.name}-${mainChar.realm_slug}`;
+
+    const { error: profileError } = await supabase
+      .from('profiles')
+      .update({
+        main_character_name: mainCharName,
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', userId)
+      .is('main_character_name', null); // Only if not already set
+
+    if (profileError) {
+      log.debug(`Failed to set default main character: ${profileError.message}`);
+    } else {
+      log.info(`Set default main character: ${mainChar.name}`);
+    }
+  }
+
+}
+
+function selectCharactersForGuildCheck(characters: CharacterData[]) {
+  // Fetch detailed character info for guild memberships
+  const minGuildCharLevel = parseOptionalInt(GUILD_CHAR_MIN_LEVEL);
+  const configuredGuildCharLimit = parseOptionalInt(GUILD_CHAR_MAX_CHECK);
+  const maxGuildCharsToCheck =
+    configuredGuildCharLimit === null || configuredGuildCharLimit <= 0
+      ? null
+      : Math.max(configuredGuildCharLimit, 1);
+  const guildCharCandidates = minGuildCharLevel === null
+    ? characters
+    : characters.filter(c => c.level >= minGuildCharLevel);
+  const guildCharsToCheck = maxGuildCharsToCheck === null
+    ? guildCharCandidates
+    : guildCharCandidates.slice(0, maxGuildCharsToCheck);
+  log.debug(
+    `Checking ${guildCharsToCheck.length} character(s) for guild info (min level: ${minGuildCharLevel ?? 'none'}, limit: ${maxGuildCharsToCheck ?? 'all'}).`
+  );
+  return guildCharsToCheck;
+}
+
+async function discoverCharacterGuilds(
+  supabase: ServiceClient,
+  accessToken: string,
+  region: BattleNetRegion,
+  guildCharsToCheck: CharacterData[],
+  syncCharByKey: Map<string, SyncedCharacter>,
+  userId: string,
+) {
+  const apiUrl = BATTLENET_API_URLS[region];
+  const namespace = BATTLENET_NAMESPACES[region];
+  const locale = BATTLENET_LOCALES[region];
+  const guildsToCheck = new Map<string, CharacterGuild>();
+  const guildlessIds: string[] = [];
+  let characterDetailSuccessCount = 0;
+
+  // Fetch character details to get guild info
+  for (const char of guildCharsToCheck) {
+    try {
+      const charDetailUrl = `${apiUrl}/profile/wow/character/${char.realmSlug.toLowerCase()}/${char.name.toLowerCase()}?namespace=${namespace}&locale=${locale}`;
+
+      const charDetailResponse = await fetch(charDetailUrl, {
+        headers: { 'Authorization': `Bearer ${accessToken}` },
+      });
+
+      if (!charDetailResponse.ok) {
+        log.debug(`Failed to fetch details for ${char.name}: ${charDetailResponse.status}`);
+        continue;
+      }
+
+      const charDetail = await charDetailResponse.json();
+      const insertedChar = syncCharByKey.get(buildCharacterKey(char.name, char.realmSlug));
+      if (!insertedChar || !charDetail?.name) continue;
+      if (charDetail.guild) {
+        log.debug(`Character ${sanitizePII(char.name, 'name')} is in guild: ${sanitizePII(charDetail.guild.name, 'name')}`);
+
+        const guildRealm = resolveGuildRealmFields({
+          realmName: charDetail.guild.realm?.name,
+          realmSlug: charDetail.guild.realm?.slug,
+          fallbackRealmName: char.realm,
+        });
+        const guildKey = `${charDetail.guild.name}-${guildRealm.realmSlug}`;
+        const guildFaction = charDetail.guild.faction?.type || 'UNKNOWN';
+
+        await supabase
+          .from('wow_characters')
+          .update({
+            guild_name: charDetail.guild.name,
+            guild_realm: guildRealm.realmDisplayName,
+          })
+          .eq('id', insertedChar.id).eq('user_id', userId).throwOnError();
+
+        if (!guildsToCheck.has(guildKey)) {
+          guildsToCheck.set(guildKey, {
+            name: charDetail.guild.name,
+            realmName: guildRealm.realmDisplayName,
+            realmSlug: guildRealm.realmSlug,
+            faction: guildFaction,
+            characterIds: [insertedChar.id],
+          });
+        } else {
+          guildsToCheck.get(guildKey)!.characterIds.push(insertedChar.id);
+        }
+      } else {
+        guildlessIds.push(insertedChar.id);
+      }
+      characterDetailSuccessCount += 1;
+    } catch (err) {
+      log.error(`Error fetching details for ${char.name}:`, err);
+    }
+  }
+
+  log.debug(`Found ${guildsToCheck.size} unique guilds to check for ranks`);
+  // Only a successful, guildless character response can clear an existing association.
+  if (guildlessIds.length > 0) {
+    await supabase.from('wow_characters').update({ guild_name: null, guild_realm: null })
+      .eq('user_id', userId).in('id', guildlessIds).throwOnError();
+    await supabase.from('wow_guild_memberships').delete()
+      .eq('user_id', userId).in('character_id', guildlessIds).throwOnError();
+  }
+  return { guildsToCheck, characterDetailSuccessCount };
+}
+
+function matchCharacterInRoster(
+  insertedChar: SyncedCharacter,
+  rosterMembers: PublicGuildMember[],
+) {
+  const charName = insertedChar.name?.toLowerCase();
+  const charRealm = insertedChar.realm_slug?.toLowerCase();
+  const nameMatches = charName
+    ? rosterMembers.filter(
+        (m) => m.character?.name?.toLowerCase() === charName
+      )
+    : [];
+
+  if (nameMatches.length > 1) {
+    const realmList = nameMatches
+      .map((m) => m.character?.realm?.slug)
+      .filter(Boolean)
+      .join(', ');
+    log.info(
+      `Multiple roster matches for ${sanitizePII(insertedChar.name, 'name')} (${nameMatches.length}): realms=${realmList || 'unknown'}`
+    );
+  }
+
+  // Match by BOTH name AND realm to handle cross-realm guilds correctly.
+  // This prevents mismatches when a user has multiple characters with the same name.
+  let rosterMember = nameMatches.find(
+    (m) => m.character?.realm?.slug?.toLowerCase() === charRealm
+  );
+
+  // Fallback: only use name-only match when it's unambiguous (or realm missing).
+  if (!rosterMember && nameMatches.length > 0) {
+    if (!charRealm || nameMatches.length === 1) {
+      rosterMember = nameMatches[0];
+      const expectedRealm = charRealm || 'unknown';
+      log.info(
+        `Realm fallback match for ${sanitizePII(insertedChar.name, 'name')}: expected realm ${expectedRealm}, matched ${rosterMember.character?.realm?.slug}`
+      );
+    } else {
+      log.info(
+        `Ambiguous roster match for ${sanitizePII(insertedChar.name, 'name')} (${nameMatches.length} candidates); skipping name-only fallback`
+      );
+    }
+  }
+  return rosterMember;
+}
+
+async function collectGuildMemberships(
+  supabase: ServiceClient,
+  region: BattleNetRegion,
+  guildsToCheck: Map<string, CharacterGuild>,
+  syncCharById: Map<string, SyncedCharacter>,
+) {
+  const guildMemberships: GuildMembershipData[] = [];
+  // Fetch roster for each guild to get member ranks
+  for (const [, guildInfo] of guildsToCheck) {
+    try {
+      // Use public roster fetch with robust fallback (normalized + unicode slugs, multiple namespaces)
+      // to avoid 404s on guild names with accents.
+      const rosterDiagnostics = await fetchPublicGuildRosterWithDiagnostics(region, guildInfo.realmSlug, guildInfo.name, guildInfo.realmName);
+      const rosterResult = rosterDiagnostics.data;
+
+      if (!rosterResult) {
+        log.debug(`Failed to fetch roster for ${guildInfo.name}: public roster fetch returned null`);
+        const fallbackFaction = rosterDiagnostics.guildSummary?.faction || guildInfo.faction;
+
+        for (const charId of guildInfo.characterIds) {
+          guildMemberships.push({
+            characterId: charId,
+            guildName: guildInfo.name,
+            guildRealm: guildInfo.realmName,
+            guildRealmSlug: guildInfo.realmSlug,
+            guildFaction: fallbackFaction,
+            rankIndex: 99,
+            rankName: 'Unknown',
+          });
+        }
+        continue;
+      }
+
+      const rosterMembers = rosterResult.members || [];
+      log.debug(`Roster has ${rosterMembers.length} members`);
+
+      // Prefer guild faction coming from the roster payload (more reliable than character data,
+      // especially with modern cross-faction guild setups)
+      const rosterGuildFaction = rosterResult.faction || guildInfo.faction || 'UNKNOWN';
+
+      // Store full roster for this guild (for GMs to see all members)
+      await storeFullRoster(
+        supabase,
+        guildInfo.name,
+        guildInfo.realmSlug,
+        rosterGuildFaction,
+        region,
+        rosterMembers
+      );
+
+      for (const charId of guildInfo.characterIds) {
+        const insertedChar = syncCharById.get(charId);
+        if (!insertedChar) continue;
+
+        const rosterMember = matchCharacterInRoster(insertedChar, rosterMembers);
+
+        if (rosterMember) {
+          log.debug(`Found ${sanitizePII(insertedChar.name, 'name')}-${insertedChar.realm_slug} in roster with rank ${rosterMember.rank}`);
+          guildMemberships.push({
+            characterId: charId,
+            guildName: guildInfo.name,
+            guildRealm: guildInfo.realmName,
+            guildRealmSlug: guildInfo.realmSlug,
+            guildFaction: rosterGuildFaction,
+            rankIndex: rosterMember.rank ?? 99,
+            rankName: rosterMember.rank === 0 ? 'Guild Master' : `Rank ${rosterMember.rank}`,
+          });
+        } else {
+          guildMemberships.push({
+            characterId: charId,
+            guildName: guildInfo.name,
+            guildRealm: guildInfo.realmName,
+            guildRealmSlug: guildInfo.realmSlug,
+            guildFaction: rosterGuildFaction,
+            rankIndex: 99,
+            rankName: 'Unknown',
+          });
+        }
+      }
+    } catch (err) {
+      log.error(`Error fetching roster for ${guildInfo.name}:`, err);
+    }
+  }
+  return guildMemberships;
+}
+
+async function persistGuildMemberships(
+  supabase: ServiceClient,
+  userId: string,
+  region: BattleNetRegion,
+  guildMemberships: GuildMembershipData[],
+) {
+  // Insert guild memberships
+  if (guildMemberships.length > 0) {
+    log.info(`Inserting ${guildMemberships.length} guild memberships`);
+
+    const membershipData = guildMemberships.map(gm => ({
+      user_id: userId,
+      character_id: gm.characterId,
+      guild_name: gm.guildName,
+      guild_realm: gm.guildRealm,
+      guild_realm_slug: gm.guildRealmSlug,
+      guild_faction: gm.guildFaction,
+      guild_region: region,
+      rank_index: gm.rankIndex,
+      rank_name: gm.rankName,
+    }));
+
+    const uniqueCharacterIds = Array.from(
+      new Set(membershipData.map(m => m.character_id))
+    );
+
+    const { data: existingChars, error: existingCharsError } = await supabase
+      .from('wow_characters')
+      .select('id')
+      .in('id', uniqueCharacterIds)
+      .eq('user_id', userId);
+
+    if (existingCharsError) {
+      throw new Error('Failed to verify character ids for guild memberships');
+    }
+
+    const existingCharIdSet = new Set(
+      (existingChars || []).map((char: { id: string }) => char.id)
+    );
+
+    const filteredMembershipData = membershipData.filter(m =>
+      existingCharIdSet.has(m.character_id)
+    );
+
+    if (filteredMembershipData.length !== membershipData.length) {
+      log.info(
+        `Skipping ${membershipData.length - filteredMembershipData.length} guild memberships because characters no longer exist`
+      );
+    }
+
+    if (filteredMembershipData.length === 0) {
+      log.info('No valid guild memberships to insert after character verification');
+    } else {
+      const { error: membershipError } = await supabase
+        .from('wow_guild_memberships')
+        .upsert(filteredMembershipData, { onConflict: 'character_id' });
+
+      if (membershipError) {
+        throw new Error('Failed to store guild memberships');
+      } else {
+        log.info(`Successfully saved ${filteredMembershipData.length} guild memberships`);
+
+        const gmMemberships = guildMemberships.filter(gm => gm.rankIndex === 0);
+        if (gmMemberships.length > 0) {
+          log.info(`User is Guild Master of ${gmMemberships.length} guild(s)!`);
+        }
+      }
+    }
+
+  }
+
+}
+
+async function matchCharacterByRealmName(
+  supabase: ServiceClient,
+  userId: string,
+  char: SyncedCharacter,
+  rawName: string,
+  rawRealmSlug: string,
+) {
+  let matched = false;
+  // Fallback: some cached rows may have an incorrect realm slug fallback
+  // but still expose the realm name. Re-match by character_name + normalized realm name
+  // and fix character_realm_slug while linking.
+  const normalizedExpectedRealm = toRealmSlug(rawRealmSlug);
+  if (normalizedExpectedRealm) {
+    const { data: realmNameRows, error: realmNameError } = await supabase
+      .from('guild_roster_cache')
+      .select('id, character_realm, character_realm_slug')
+      .ilike('character_name', rawName);
+
+    if (!realmNameError && realmNameRows && realmNameRows.length > 0) {
+      const matchingIds = realmNameRows
+        .filter((row) => {
+          const realmFromName = toRealmSlug((row?.character_realm || '').trim());
+          const realmFromSlug = toRealmSlug((row?.character_realm_slug || '').trim());
+          return realmFromName === normalizedExpectedRealm || realmFromSlug === normalizedExpectedRealm;
+        })
+        .map((row) => row.id)
+        .filter(Boolean);
+
+      if (matchingIds.length > 0) {
+        const { data: fallbackMatchedRows, error: fallbackUpdateError } = await supabase
+          .from('guild_roster_cache')
+          .update({
+            matched_user_id: userId,
+            matched_character_id: char.id,
+            character_realm: rawRealmSlug,
+            character_realm_slug: rawRealmSlug,
+          })
+          .in('id', matchingIds)
+          .select('id');
+
+        if (!fallbackUpdateError && fallbackMatchedRows && fallbackMatchedRows.length > 0) {
+          matched = true;
+          log.info(
+            `Realm-name fallback re-match succeeded for ${sanitizePII(char.name, 'name')} on ${sanitizePII(rawRealmSlug, 'name')} (${fallbackMatchedRows.length} row(s))`
+          );
+        }
+      }
+    }
+  }
+  return matched;
+}
+
+async function rematchRosterCharacter(supabase: ServiceClient, userId: string, char: SyncedCharacter) {
+  // Blizzard APIs may return strings with different Unicode normalization (NFC vs NFD).
+  // Postgres string equality/ILIKE is normalization-sensitive, so we try a few variants.
+  const rawName = (char.name || '').trim();
+  const rawRealmSlug = (char.realm_slug || '').trim();
+
+  const nameVariants = Array.from(
+    new Set([
+      rawName,
+      rawName ? rawName.normalize('NFC') : rawName,
+      rawName ? rawName.normalize('NFD') : rawName,
+    ].filter(Boolean))
+  );
+
+  const realmSlugVariants = Array.from(
+    new Set([
+      rawRealmSlug,
+      rawRealmSlug ? rawRealmSlug.normalize('NFC') : rawRealmSlug,
+      rawRealmSlug ? rawRealmSlug.normalize('NFD') : rawRealmSlug,
+    ].filter(Boolean))
+  );
+
+  let matched = false;
+  for (const nameVariant of nameVariants) {
+    for (const realmSlugVariant of realmSlugVariants) {
+      const { data: matchedRows, error: matchError } = await supabase
+        .from('guild_roster_cache')
+        .update({
+          matched_user_id: userId,
+          matched_character_id: char.id,
+        })
+        .ilike('character_name', nameVariant)
+        .ilike('character_realm_slug', realmSlugVariant)
+        .select('id');
+
+      if (matchError) {
+        log.debug(`Failed to re-match character ${char.name}: ${matchError.message}`);
+        continue;
+      }
+
+      if (matchedRows && matchedRows.length > 0) {
+        matched = true;
+        break;
+      }
+    }
+    if (matched) break;
+  }
+
+  if (!matched) {
+    matched = await matchCharacterByRealmName(supabase, userId, char, rawName, rawRealmSlug);
+  }
+
+  if (!matched) {
+    log.info(
+      `No guild_roster_cache rows matched for character ${sanitizePII(char.name, 'name')} (${sanitizePII(char.realm_slug, 'name')})`
+    );
+  }
+
+}
+
+async function rematchRosterCache(supabase: ServiceClient, userId: string, syncChars: SyncedCharacter[]) {
+  // Re-establish matched_user_id links in guild_roster_cache for this user's characters
+  // This fixes the issue where syncing a user's characters would clear the links
+  if (syncChars.length > 0) {
+    log.info(`Re-matching ${syncChars.length} characters in guild_roster_cache...`);
+
+    for (const char of syncChars) {
+      await rematchRosterCharacter(supabase, userId, char);
+    }
+
+    log.info('Re-matching complete');
+
+    const { data: gmRosterGuildRows, error: gmRosterGuildRowsError } = await supabase
+      .from('guild_roster_cache')
+      .select('guild_id')
+      .eq('matched_user_id', userId)
+      .eq('is_guild_master', true);
+
+    if (gmRosterGuildRowsError) {
+      log.error('Failed to load roster GM guilds for owner claim:', gmRosterGuildRowsError);
+    } else {
+      const guildIdsToClaim = Array.from(
+        new Set(
+          (gmRosterGuildRows || [])
+            .map((row: { guild_id: string | null }) => row.guild_id)
+            .filter((value): value is string => typeof value === 'string' && value.length > 0),
+        ),
+      );
+
+      for (const guildId of guildIdsToClaim) {
+        await claimOrphanGuildOwnerFromRosterMatch(supabase, guildId);
+      }
+    }
+  }
+
+}
+
+function indexSyncedCharacters(syncChars: SyncedCharacter[]) {
+  const syncCharByKey = new Map<string, SyncedCharacter>();
+  const syncCharById = new Map<string, SyncedCharacter>();
+  for (const syncChar of syncChars) {
+    if (!syncChar?.id || !syncChar?.name || !syncChar?.realm_slug) continue;
+    syncCharByKey.set(buildCharacterKey(syncChar.name, syncChar.realm_slug), syncChar);
+    syncCharById.set(syncChar.id, syncChar);
+  }
+  return { syncCharByKey, syncCharById };
+}
+
+function profileFetchFailure(profileResult: WowProfileFetchResult) {
+  const errorMsg = profileResult.error?.message || 'Unknown error fetching WoW profile';
+  log.error(`WoW profile fetch failed: ${errorMsg}`, {
+    attemptedRegions: profileResult.error?.attemptedRegions,
+    status: profileResult.error?.status,
+  });
+  return {
+    success: false,
+    error: errorMsg
+  };
+
+}
+
 /**
  * Fetches WoW characters from Battle.net API and stores them in the database.
  * Also fetches guild memberships and triggers auto-join for app guilds.
  * Uses multi-region fallback to find the correct region automatically.
- * 
+ *
  * @param supabase - Supabase client with service role key
  * @param accessToken - Battle.net OAuth access token
  * @param userId - Supabase user ID to associate characters with
@@ -3428,29 +4158,21 @@ async function fetchAndStoreCharacters(
 ): Promise<{ success: boolean; detectedRegion?: BattleNetRegion; error?: string }> {
   try {
     log.info(`Starting character sync for user ${sanitizePII(userId, 'id')} (preferred region: ${preferredRegion.toUpperCase()})`);
-    
+
     if (accessToken === null) {
       return { success: false, error: 'Missing Battle.net access token' };
     }
 
     // Use multi-region fallback to find the correct region
     const profileResult = await fetchWowProfileWithRegionFallback(accessToken, preferredRegion);
-    
+
     if (!profileResult.success || !profileResult.profile) {
-      const errorMsg = profileResult.error?.message || 'Unknown error fetching WoW profile';
-      log.error(`WoW profile fetch failed: ${errorMsg}`, {
-        attemptedRegions: profileResult.error?.attemptedRegions,
-        status: profileResult.error?.status,
-      });
-      return { 
-        success: false, 
-        error: errorMsg 
-      };
+      return profileFetchFailure(profileResult);
     }
-    
+
     const wowProfile = profileResult.profile;
     const detectedRegion = profileResult.workingRegion || preferredRegion;
-    
+
     // Update battlenet_tokens with detected region if different from preferred
     if (detectedRegion !== preferredRegion) {
       log.info(`Updating stored region from ${preferredRegion.toUpperCase()} to ${detectedRegion.toUpperCase()}`);
@@ -3459,16 +4181,11 @@ async function fetchAndStoreCharacters(
         .update({ region: detectedRegion })
         .eq('user_id', userId);
     }
-    
+
     // Use the detected region for subsequent API calls
     const region = detectedRegion;
-    const apiUrl = BATTLENET_API_URLS[region];
-    const namespace = BATTLENET_NAMESPACES[region];
-    const locale = BATTLENET_LOCALES[region];
 
     log.debug('WoW Profile raw response keys:', Object.keys(wowProfile));
-
-    const characters: CharacterData[] = [];
 
     if (!wowProfile.wow_accounts || wowProfile.wow_accounts.length === 0) {
       // This shouldn't happen if fallback worked, but log for diagnostics
@@ -3483,606 +4200,36 @@ async function fetchAndStoreCharacters(
       return { success: true, detectedRegion: region }; // Not an error, just no chars
     }
 
-    log.debug(`Found ${wowProfile.wow_accounts.length} WoW account(s)`);
-
-    // Flatten all characters from all WoW accounts
-    for (const account of wowProfile.wow_accounts) {
-      log.debug(`Processing WoW account ID: ${account.id}, characters count: ${account.characters?.length || 0}`);
-      
-      if (!account.characters || account.characters.length === 0) {
-        continue;
-      }
-
-      for (const char of account.characters) {
-        const name = char.name;
-        const realm = char.realm?.name || char.realm?.slug || 'Unknown';
-        const realmSlug = char.realm?.slug || 'unknown';
-        const classId = char.playable_class?.id || 0;
-        const level = char.level || 0;
-
-        if (name) {
-          characters.push({
-            name,
-            realm,
-            realmSlug,
-            classId,
-            level,
-          });
-        }
-      }
-    }
-
-    // Sort by level descending
-    characters.sort((a, b) => b.level - a.level);
-    log.info(`Total characters found: ${characters.length}`);
-
+    const characters = collectCharacters(wowProfile.wow_accounts);
     if (characters.length === 0) {
       log.info('No characters to save');
       return { success: true, detectedRegion: region };
     }
 
-    // Resolve previous main character key before deletion.
-    // Priority:
-    // 1) profiles.main_character_name (user-selected canonical value),
-    // 2) wow_characters where is_main=true (fallback).
-    const { data: profileMainRow } = await supabase
-      .from('profiles')
-      .select('main_character_name')
-      .eq('id', userId)
-      .maybeSingle();
+    const previousMainKey = await getPreviousMainKey(supabase, userId);
+    const saved = await replaceCharacterRows(supabase, userId, characters, previousMainKey);
+    if (!saved) return { success: false, detectedRegion: region, error: 'Failed to save characters' };
 
-    let previousMainKey: string | null = null;
-    const profileMainCharacterName = typeof profileMainRow?.main_character_name === 'string'
-      ? profileMainRow.main_character_name.trim()
-      : '';
+    const { syncChars } = saved;
 
-    if (profileMainCharacterName) {
-      const separatorIndex = profileMainCharacterName.indexOf('-');
-      if (separatorIndex > 0 && separatorIndex < profileMainCharacterName.length - 1) {
-        const profileMainName = profileMainCharacterName.slice(0, separatorIndex);
-        const profileMainRealmSlug = profileMainCharacterName.slice(separatorIndex + 1);
-        previousMainKey = buildCharacterKey(profileMainName, profileMainRealmSlug);
-      }
-    }
+    const { syncCharByKey, syncCharById } = indexSyncedCharacters(syncChars);
 
-    if (!previousMainKey) {
-      const { data: currentMainRows, error: mainError } = await supabase
-        .from('wow_characters')
-        .select('name, realm_slug')
-        .eq('user_id', userId)
-        .eq('is_main', true);
-
-      if (mainError) {
-        log.info('Note: No current main character found (new user or first sync)');
-      } else if (currentMainRows && currentMainRows.length > 0) {
-        if (currentMainRows.length > 1) {
-          log.info(`Multiple main characters found for user ${sanitizePII(userId, 'id')}, using first row`);
-        }
-        previousMainKey = buildCharacterKey(currentMainRows[0].name, currentMainRows[0].realm_slug);
-      }
-    }
-
-    if (previousMainKey) {
-      log.debug(`Previous main character: ${previousMainKey}`);
-    }
-
-    // Clear matched references in guild_roster_cache before deleting characters
-    // (FK constraint: guild_roster_cache.matched_character_id -> wow_characters.id)
-    const { data: userCharIds } = await supabase
-      .from('wow_characters')
-      .select('id')
-      .eq('user_id', userId);
-    
-    if (userCharIds && userCharIds.length > 0) {
-      const charIds = userCharIds.map((c: { id: string }) => c.id);
-      await supabase
-        .from('guild_roster_cache')
-        .update({ matched_character_id: null, matched_user_id: null })
-        .in('matched_character_id', charIds);
-    }
-
-    // Delete existing guild memberships and characters (in correct order for FK)
-    await supabase.from('wow_guild_memberships').delete().eq('user_id', userId);
-    await supabase.from('wow_characters').delete().eq('user_id', userId);
-
-    // Insert characters - preserve previous main if it exists, otherwise default to highest level
-    const insertData = characters.map((char, index) => {
-      const charKey = buildCharacterKey(char.name, char.realmSlug);
-      
-      // Preserve previous main if it exists in the new character list
-      const isMain = previousMainKey 
-        ? charKey === previousMainKey 
-        : index === 0;
-      
-      return {
-        user_id: userId,
-        name: char.name,
-        realm: char.realm,
-        realm_slug: char.realmSlug,
-        class_id: char.classId,
-        level: char.level,
-        guild_name: null,
-        is_main: isMain,
-      };
-    });
-
-    // Ensure at least one character is main (fallback if previous main was deleted from Battle.net)
-    const hasMain = insertData.some(c => c.is_main);
-    if (!hasMain && insertData.length > 0) {
-      insertData[0].is_main = true;
-      log.info('Previous main character no longer exists on Battle.net, defaulting to highest level');
-    }
-
-    // Use upsert to handle race conditions (parallel syncs)
-    const { data: insertedChars, error: charError } = await supabase
-      .from('wow_characters')
-      .upsert(insertData, { 
-        onConflict: 'user_id,name,realm_slug',
-        ignoreDuplicates: false 
-      })
-      .select('id, name, realm_slug');
-
-    if (charError) {
-      log.error('Failed to upsert characters:', charError);
-      return { success: false, detectedRegion: region, error: 'Failed to save characters' };
-    }
-
-    const insertedCount = insertedChars?.length ?? 0;
-    log.info(
-      `Successfully saved ${characters.length} characters to database (upsert returned ${insertedCount})`
+    await syncMainCharacter(supabase, userId, saved.insertData);
+    const guildCharsToCheck = selectCharactersForGuildCheck(characters);
+    const { guildsToCheck, characterDetailSuccessCount } = await discoverCharacterGuilds(
+      supabase, accessToken, region, guildCharsToCheck, syncCharByKey, userId,
     );
-    if (insertedCount !== characters.length) {
-      const insertedKeys = new Set(
-        (insertedChars ?? []).map(
-          char => `${char.name.toLowerCase()}-${char.realm_slug.toLowerCase()}`
-        )
-      );
-      const missingKeys = insertData
-        .map(char => `${char.name.toLowerCase()}-${char.realm_slug.toLowerCase()}`)
-        .filter(charKey => !insertedKeys.has(charKey));
-      if (missingKeys.length > 0) {
-        log.warn(
-          `Upsert returned fewer characters than expected. Missing keys: ${missingKeys.length}`
-        );
-      }
-    }
+    const guildMemberships = await collectGuildMemberships(supabase, region, guildsToCheck, syncCharById);
+    await persistGuildMemberships(supabase, userId, region, guildMemberships);
 
-    // Do not rely only on upsert return payload for downstream matching. Depending on
-    // PostgREST behavior, upsert can return fewer rows than provided input.
-    const { data: persistedChars, error: persistedCharsError } = await supabase
-      .from('wow_characters')
-      .select('id, name, realm_slug')
-      .eq('user_id', userId);
-
-    if (persistedCharsError) {
-      log.warn(`Failed to reload persisted characters after upsert: ${persistedCharsError.message}`);
-    }
-
-    const syncChars = (persistedChars && persistedChars.length > 0)
-      ? persistedChars
-      : (insertedChars || []);
-
-    const syncCharByKey = new Map<string, { id: string; name: string; realm_slug: string }>();
-    const syncCharById = new Map<string, { id: string; name: string; realm_slug: string }>();
-    for (const syncChar of syncChars) {
-      if (!syncChar?.id || !syncChar?.name || !syncChar?.realm_slug) continue;
-      syncCharByKey.set(buildCharacterKey(syncChar.name, syncChar.realm_slug), syncChar);
-      syncCharById.set(syncChar.id, syncChar);
-    }
-
-    // Sync profiles.main_character_name if not already set
-    const mainChar = insertData.find(c => c.is_main);
-    if (mainChar) {
-      const mainCharName = `${mainChar.name}-${mainChar.realm_slug}`;
-      
-      const { error: profileError } = await supabase
-        .from('profiles')
-        .update({ 
-          main_character_name: mainCharName,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', userId)
-        .is('main_character_name', null); // Only if not already set
-      
-      if (profileError) {
-        log.debug(`Failed to set default main character: ${profileError.message}`);
-      } else {
-        log.info(`Set default main character: ${mainChar.name}`);
-      }
-    }
-
-    // Fetch detailed character info for guild memberships
-    const minGuildCharLevel = parseOptionalInt(GUILD_CHAR_MIN_LEVEL);
-    const configuredGuildCharLimit = parseOptionalInt(GUILD_CHAR_MAX_CHECK);
-    const maxGuildCharsToCheck =
-      configuredGuildCharLimit === null || configuredGuildCharLimit <= 0
-        ? null
-        : Math.max(configuredGuildCharLimit, 1);
-    const guildCharCandidates = minGuildCharLevel === null
-      ? characters
-      : characters.filter(c => c.level >= minGuildCharLevel);
-    const guildCharsToCheck = maxGuildCharsToCheck === null
-      ? guildCharCandidates
-      : guildCharCandidates.slice(0, maxGuildCharsToCheck);
-    log.debug(
-      `Checking ${guildCharsToCheck.length} character(s) for guild info (min level: ${minGuildCharLevel ?? 'none'}, limit: ${maxGuildCharsToCheck ?? 'all'}).`
-    );
-
-    const guildMemberships: GuildMembershipData[] = [];
-    const guildsToCheck: Map<string, { name: string; realmName: string; realmSlug: string; faction: string; characterIds: string[] }> = new Map();
-    let characterDetailSuccessCount = 0;
-
-    // Fetch character details to get guild info
-    for (const char of guildCharsToCheck) {
-      try {
-        const charDetailUrl = `${apiUrl}/profile/wow/character/${char.realmSlug.toLowerCase()}/${char.name.toLowerCase()}?namespace=${namespace}&locale=${locale}`;
-        
-        const charDetailResponse = await fetch(charDetailUrl, {
-          headers: { 'Authorization': `Bearer ${accessToken}` },
-        });
-
-        if (!charDetailResponse.ok) {
-          log.debug(`Failed to fetch details for ${char.name}: ${charDetailResponse.status}`);
-          continue;
-        }
-
-        const charDetail = await charDetailResponse.json();
-        characterDetailSuccessCount += 1;
-        
-        if (charDetail.guild) {
-          log.debug(`Character ${sanitizePII(char.name, 'name')} is in guild: ${sanitizePII(charDetail.guild.name, 'name')}`);
-          
-          const guildRealm = resolveGuildRealmFields({
-            realmName: charDetail.guild.realm?.name,
-            realmSlug: charDetail.guild.realm?.slug,
-            fallbackRealmName: char.realm,
-          });
-          const guildKey = `${charDetail.guild.name}-${guildRealm.realmSlug}`;
-          const guildFaction = charDetail.guild.faction?.type || 'UNKNOWN';
-          
-          const insertedChar = syncCharByKey.get(buildCharacterKey(char.name, char.realmSlug));
-          
-          if (insertedChar) {
-            await supabase
-              .from('wow_characters')
-              .update({ 
-                guild_name: charDetail.guild.name,
-                guild_realm: guildRealm.realmDisplayName,
-              })
-              .eq('id', insertedChar.id);
-
-            if (!guildsToCheck.has(guildKey)) {
-              guildsToCheck.set(guildKey, {
-                name: charDetail.guild.name,
-                realmName: guildRealm.realmDisplayName,
-                realmSlug: guildRealm.realmSlug,
-                faction: guildFaction,
-                characterIds: [insertedChar.id],
-              });
-            } else {
-              guildsToCheck.get(guildKey)!.characterIds.push(insertedChar.id);
-            }
-          }
-        }
-      } catch (err) {
-        log.error(`Error fetching details for ${char.name}:`, err);
-      }
-    }
-
-    log.debug(`Found ${guildsToCheck.size} unique guilds to check for ranks`);
-
-    // Fetch roster for each guild to get member ranks
-    for (const [, guildInfo] of guildsToCheck) {
-      try {
-        // Use public roster fetch with robust fallback (normalized + unicode slugs, multiple namespaces)
-        // to avoid 404s on guild names with accents.
-        const rosterDiagnostics = await fetchPublicGuildRosterWithDiagnostics(region, guildInfo.realmSlug, guildInfo.name, guildInfo.realmName);
-        const rosterResult = rosterDiagnostics.data;
-
-        if (!rosterResult) {
-          log.debug(`Failed to fetch roster for ${guildInfo.name}: public roster fetch returned null`);
-          const fallbackFaction = rosterDiagnostics.guildSummary?.faction || guildInfo.faction;
-
-          for (const charId of guildInfo.characterIds) {
-              guildMemberships.push({
-                characterId: charId,
-                guildName: guildInfo.name,
-                guildRealm: guildInfo.realmName,
-                guildRealmSlug: guildInfo.realmSlug,
-                guildFaction: fallbackFaction,
-                rankIndex: 99,
-              rankName: 'Unknown',
-            });
-          }
-          continue;
-        }
-
-        const rosterMembers = rosterResult.members || [];
-        log.debug(`Roster has ${rosterMembers.length} members`);
-
-        // Prefer guild faction coming from the roster payload (more reliable than character data,
-        // especially with modern cross-faction guild setups)
-        const rosterGuildFaction = rosterResult.faction || guildInfo.faction || 'UNKNOWN';
-
-        // Store full roster for this guild (for GMs to see all members)
-        await storeFullRoster(
-          supabase,
-          guildInfo.name,
-          guildInfo.realmSlug,
-          rosterGuildFaction,
-          region,
-          rosterMembers
-        );
-
-        for (const charId of guildInfo.characterIds) {
-          const insertedChar = syncCharById.get(charId);
-          if (!insertedChar) continue;
-
-          const charName = insertedChar.name?.toLowerCase();
-          const charRealm = insertedChar.realm_slug?.toLowerCase();
-          const nameMatches = charName
-            ? rosterMembers.filter(
-                (m) => m.character?.name?.toLowerCase() === charName
-              )
-            : [];
-
-          if (nameMatches.length > 1) {
-            const realmList = nameMatches
-              .map((m) => m.character?.realm?.slug)
-              .filter(Boolean)
-              .join(', ');
-            log.info(
-              `Multiple roster matches for ${sanitizePII(insertedChar.name, 'name')} (${nameMatches.length}): realms=${realmList || 'unknown'}`
-            );
-          }
-
-          // Match by BOTH name AND realm to handle cross-realm guilds correctly.
-          // This prevents mismatches when a user has multiple characters with the same name.
-          let rosterMember = nameMatches.find(
-            (m) => m.character?.realm?.slug?.toLowerCase() === charRealm
-          );
-
-          // Fallback: only use name-only match when it's unambiguous (or realm missing).
-          if (!rosterMember && nameMatches.length > 0) {
-            if (!charRealm || nameMatches.length === 1) {
-              rosterMember = nameMatches[0];
-              const expectedRealm = charRealm || 'unknown';
-              log.info(
-                `Realm fallback match for ${sanitizePII(insertedChar.name, 'name')}: expected realm ${expectedRealm}, matched ${rosterMember.character?.realm?.slug}`
-              );
-            } else {
-              log.info(
-                `Ambiguous roster match for ${sanitizePII(insertedChar.name, 'name')} (${nameMatches.length} candidates); skipping name-only fallback`
-              );
-            }
-          }
-
-          if (rosterMember) {
-            log.debug(`Found ${sanitizePII(insertedChar.name, 'name')}-${insertedChar.realm_slug} in roster with rank ${rosterMember.rank}`);
-            guildMemberships.push({
-              characterId: charId,
-              guildName: guildInfo.name,
-              guildRealm: guildInfo.realmName,
-              guildRealmSlug: guildInfo.realmSlug,
-              guildFaction: rosterGuildFaction,
-              rankIndex: rosterMember.rank ?? 99,
-              rankName: rosterMember.rank === 0 ? 'Guild Master' : `Rank ${rosterMember.rank}`,
-            });
-          } else {
-            guildMemberships.push({
-              characterId: charId,
-              guildName: guildInfo.name,
-              guildRealm: guildInfo.realmName,
-              guildRealmSlug: guildInfo.realmSlug,
-              guildFaction: rosterGuildFaction,
-              rankIndex: 99,
-              rankName: 'Unknown',
-            });
-          }
-        }
-      } catch (err) {
-        log.error(`Error fetching roster for ${guildInfo.name}:`, err);
-      }
-    }
-
-    // Insert guild memberships
-    if (guildMemberships.length > 0) {
-      log.info(`Inserting ${guildMemberships.length} guild memberships`);
-      
-      const membershipData = guildMemberships.map(gm => ({
-        user_id: userId,
-        character_id: gm.characterId,
-        guild_name: gm.guildName,
-        guild_realm: gm.guildRealm,
-        guild_realm_slug: gm.guildRealmSlug,
-        guild_faction: gm.guildFaction,
-        guild_region: region,
-        rank_index: gm.rankIndex,
-        rank_name: gm.rankName,
-      }));
-
-      const uniqueCharacterIds = Array.from(
-        new Set(membershipData.map(m => m.character_id))
-      );
-
-      const { data: existingChars, error: existingCharsError } = await supabase
-        .from('wow_characters')
-        .select('id')
-        .in('id', uniqueCharacterIds)
-        .eq('user_id', userId);
-
-      if (existingCharsError) {
-        log.error('Failed to verify character ids for guild memberships:', existingCharsError);
-      }
-
-      const existingCharIdSet = new Set(
-        (existingChars || []).map((char: { id: string }) => char.id)
-      );
-
-      const filteredMembershipData = membershipData.filter(m =>
-        existingCharIdSet.has(m.character_id)
-      );
-
-      if (filteredMembershipData.length !== membershipData.length) {
-        log.info(
-          `Skipping ${membershipData.length - filteredMembershipData.length} guild memberships because characters no longer exist`
-        );
-      }
-
-      if (filteredMembershipData.length === 0) {
-        log.info('No valid guild memberships to insert after character verification');
-      } else {
-        const { error: membershipError } = await supabase
-          .from('wow_guild_memberships')
-          .insert(filteredMembershipData);
-
-        if (membershipError) {
-          log.error('Failed to insert guild memberships:', membershipError);
-        } else {
-          log.info(`Successfully saved ${filteredMembershipData.length} guild memberships`);
-          
-          const gmMemberships = guildMemberships.filter(gm => gm.rankIndex === 0);
-          if (gmMemberships.length > 0) {
-            log.info(`User is Guild Master of ${gmMemberships.length} guild(s)!`);
-          }
-        }
-      }
-
-    }
-
-    // Only run cleanup when we have at least one successful character-detail fetch
-    // (or no characters to check), to avoid accidental removals on transient API failures.
-    const allowGuildCleanup = guildCharsToCheck.length === 0 || characterDetailSuccessCount > 0;
+    // A missing character may be the GM. Never infer a departure from partial data.
+    const expectedMemberships = Array.from(guildsToCheck.values())
+      .reduce((count, guild) => count + guild.characterIds.length, 0);
+    const allowGuildCleanup = characterDetailSuccessCount === characters.length
+      && guildMemberships.length === expectedMemberships;
     await autoJoinGuilds(supabase, userId, guildMemberships, region, allowGuildCleanup);
 
-    // Re-establish matched_user_id links in guild_roster_cache for this user's characters
-    // This fixes the issue where syncing a user's characters would clear the links
-    if (syncChars.length > 0) {
-      log.info(`Re-matching ${syncChars.length} characters in guild_roster_cache...`);
-      
-      for (const char of syncChars) {
-        // Blizzard APIs may return strings with different Unicode normalization (NFC vs NFD).
-        // Postgres string equality/ILIKE is normalization-sensitive, so we try a few variants.
-        const rawName = (char.name || '').trim();
-        const rawRealmSlug = (char.realm_slug || '').trim();
-
-        const nameVariants = Array.from(
-          new Set([
-            rawName,
-            rawName ? rawName.normalize('NFC') : rawName,
-            rawName ? rawName.normalize('NFD') : rawName,
-          ].filter(Boolean))
-        );
-
-        const realmSlugVariants = Array.from(
-          new Set([
-            rawRealmSlug,
-            rawRealmSlug ? rawRealmSlug.normalize('NFC') : rawRealmSlug,
-            rawRealmSlug ? rawRealmSlug.normalize('NFD') : rawRealmSlug,
-          ].filter(Boolean))
-        );
-
-        let matched = false;
-        for (const nameVariant of nameVariants) {
-          for (const realmSlugVariant of realmSlugVariants) {
-            const { data: matchedRows, error: matchError } = await supabase
-              .from('guild_roster_cache')
-              .update({
-                matched_user_id: userId,
-                matched_character_id: char.id,
-              })
-              .ilike('character_name', nameVariant)
-              .ilike('character_realm_slug', realmSlugVariant)
-              .select('id');
-
-            if (matchError) {
-              log.debug(`Failed to re-match character ${char.name}: ${matchError.message}`);
-              continue;
-            }
-
-            if (matchedRows && matchedRows.length > 0) {
-              matched = true;
-              break;
-            }
-          }
-          if (matched) break;
-        }
-
-        if (!matched) {
-          // Fallback: some cached rows may have an incorrect realm slug fallback
-          // but still expose the realm name. Re-match by character_name + normalized realm name
-          // and fix character_realm_slug while linking.
-          const normalizedExpectedRealm = toRealmSlug(rawRealmSlug);
-          if (normalizedExpectedRealm) {
-            const { data: realmNameRows, error: realmNameError } = await supabase
-              .from('guild_roster_cache')
-              .select('id, character_realm, character_realm_slug')
-              .ilike('character_name', rawName);
-
-            if (!realmNameError && realmNameRows && realmNameRows.length > 0) {
-              const matchingIds = realmNameRows
-                .filter((row) => {
-                  const realmFromName = toRealmSlug((row?.character_realm || '').trim());
-                  const realmFromSlug = toRealmSlug((row?.character_realm_slug || '').trim());
-                  return realmFromName === normalizedExpectedRealm || realmFromSlug === normalizedExpectedRealm;
-                })
-                .map((row) => row.id)
-                .filter(Boolean);
-
-              if (matchingIds.length > 0) {
-                const { data: fallbackMatchedRows, error: fallbackUpdateError } = await supabase
-                  .from('guild_roster_cache')
-                  .update({
-                    matched_user_id: userId,
-                    matched_character_id: char.id,
-                    character_realm: rawRealmSlug,
-                    character_realm_slug: rawRealmSlug,
-                  })
-                  .in('id', matchingIds)
-                  .select('id');
-
-                if (!fallbackUpdateError && fallbackMatchedRows && fallbackMatchedRows.length > 0) {
-                  matched = true;
-                  log.info(
-                    `Realm-name fallback re-match succeeded for ${sanitizePII(char.name, 'name')} on ${sanitizePII(rawRealmSlug, 'name')} (${fallbackMatchedRows.length} row(s))`
-                  );
-                }
-              }
-            }
-          }
-        }
-
-        if (!matched) {
-          log.info(
-            `No guild_roster_cache rows matched for character ${sanitizePII(char.name, 'name')} (${sanitizePII(char.realm_slug, 'name')})`
-          );
-        }
-      }
-      
-      log.info('Re-matching complete');
-
-      const { data: gmRosterGuildRows, error: gmRosterGuildRowsError } = await supabase
-        .from('guild_roster_cache')
-        .select('guild_id')
-        .eq('matched_user_id', userId)
-        .eq('is_guild_master', true);
-
-      if (gmRosterGuildRowsError) {
-        log.error('Failed to load roster GM guilds for owner claim:', gmRosterGuildRowsError);
-      } else {
-        const guildIdsToClaim = Array.from(
-          new Set(
-            (gmRosterGuildRows || [])
-              .map((row: { guild_id: string | null }) => row.guild_id)
-              .filter((value): value is string => typeof value === 'string' && value.length > 0),
-          ),
-        );
-
-        for (const guildId of guildIdsToClaim) {
-          await claimOrphanGuildOwnerFromRosterMatch(supabase, guildId);
-        }
-      }
-    }
+    await rematchRosterCache(supabase, userId, syncChars);
 
     return { success: true, detectedRegion: region };
   } catch (error) {
@@ -4094,7 +4241,7 @@ async function fetchAndStoreCharacters(
 /**
  * Cleans up guild memberships for guilds the user has left in WoW.
  * If the user was the owner, the guild becomes orphaned (owner_id = null).
- * 
+ *
  * @param supabase - Supabase client
  * @param userId - User ID to cleanup memberships for
  * @param currentWoWGuilds - Set of guild keys the user is currently in (format: "guildname-realmslug")
@@ -4225,6 +4372,130 @@ async function cleanupOrphanWishes(
   }
 }
 
+type RenameGuildInfo = Pick<GuildInfo, 'name' | 'server' | 'region' | 'faction'>;
+
+async function findRenameCandidate(supabase: ServiceClient, userId: string, guildInfo: RenameGuildInfo) {
+  // Owner candidates (strongest signal: this is the guild whose data the GM cares about).
+  const { data: ownerCandidates, error: ownerCandidatesError } = await supabase
+    .from('guilds')
+    .select('id, name, owner_id, faction')
+    .eq('region', guildInfo.region)
+    .eq('server', guildInfo.server)
+    .eq('owner_id', userId)
+    .neq('name', guildInfo.name);
+
+  if (ownerCandidatesError) {
+    log.error('Error loading owner candidates for rename reconciliation:', ownerCandidatesError);
+  }
+
+  // GM candidates via guild_members (works when membership still exists).
+  const { data: gmMembershipRows, error: gmMembershipError } = await supabase
+    .from('guild_members')
+    .select('guild_id, guilds(id, name, server, region, faction)')
+    .eq('user_id', userId)
+    .eq('role', 'gm');
+
+  if (gmMembershipError) {
+    log.error('Error loading GM membership candidates for rename reconciliation:', gmMembershipError);
+  }
+
+  const gmGuildCandidates = (gmMembershipRows || [])
+    .map((row) => row.guilds)
+    .filter(Boolean)
+    .filter((g) =>
+      String(g.region).toLowerCase() === String(guildInfo.region).toLowerCase() &&
+      String(g.server).toLowerCase() === String(guildInfo.server).toLowerCase() &&
+      String(g.name) !== String(guildInfo.name)
+    )
+    .map((g) => ({
+      id: g.id,
+      name: g.name,
+      faction: g.faction ?? null,
+    }));
+
+  type GuildCandidate = Pick<Database['public']['Tables']['guilds']['Row'], 'id' | 'name' | 'faction'>;
+  const byId = new Map<string, GuildCandidate>();
+  for (const c of [...(ownerCandidates || []), ...gmGuildCandidates]) {
+    if (!c?.id) continue;
+    byId.set(c.id, c);
+  }
+
+  const candidates = Array.from(byId.values());
+  if (candidates.length === 0) return null;
+
+  if (candidates.length > 1) {
+    const candidateList = candidates
+      .map((c) => `${sanitizePII(c.name, 'name')}(${sanitizePII(c.id, 'id')})`)
+      .join(', ');
+    log.info(
+      `Rename reconciliation skipped for ${sanitizePII(guildInfo.name, 'name')} on ${sanitizePII(guildInfo.server, 'name')}: multiple candidates (${candidates.length}): ${candidateList}`
+    );
+    return null;
+  }
+  return candidates[0];
+}
+
+async function getRenameEvidence(supabase: ServiceClient, candidateId: string, guildInfo: RenameGuildInfo) {
+  const normalizeNameKey = (name: string | null | undefined) => {
+    const n = String(name ?? '').trim().toLowerCase();
+    if (!n || n === 'unknown') return null;
+    return n;
+  };
+
+  const normalizeFullKey = (name: string | null | undefined, realmSlug: string | null | undefined) => {
+    const nameKey = normalizeNameKey(name);
+    const realmKey = String(realmSlug ?? '').trim().toLowerCase();
+    if (!nameKey) return null;
+    if (!realmKey || realmKey === 'unknown') return null;
+    return `${nameKey}-${realmKey}`;
+  };
+  // Extra safety: ensure the new guild shares a strong member overlap with the cached old guild.
+  // This reduces false positives for "disband + new guild" scenarios.
+  const cachedOldMembers = await fetchAllGuildRosterCacheMembersForOverlap(supabase, candidateId);
+  const oldNameSet = new Set<string>();
+  const oldFullSet = new Set<string>();
+  for (const row of cachedOldMembers) {
+    const nameKey = normalizeNameKey(row.character_name);
+    if (nameKey) oldNameSet.add(nameKey);
+    const fullKey = normalizeFullKey(row.character_name, row.character_realm_slug);
+    if (fullKey) oldFullSet.add(fullKey);
+  }
+
+  const newRoster = await fetchPublicGuildRosterWithDiagnostics(
+    guildInfo.region,
+    guildInfo.server,
+    guildInfo.name,
+    guildInfo.server
+  );
+
+  if (!newRoster.data) {
+    log.info(
+      `Rename reconciliation skipped: could not fetch new guild members for ${sanitizePII(guildInfo.name, 'name')} on ${sanitizePII(guildInfo.server, 'name')}.`
+    );
+    return null;
+  }
+
+  const newNameSet = new Set<string>();
+  const newFullSet = new Set<string>();
+  for (const m of (newRoster.data.members || [])) {
+    const name = m?.character?.name;
+    const realmSlug = m?.character?.realm?.slug;
+    const nameKey = normalizeNameKey(name);
+    if (nameKey) newNameSet.add(nameKey);
+    const fullKey = normalizeFullKey(name, realmSlug);
+    if (fullKey) newFullSet.add(fullKey);
+  }
+
+  const useFullKeys = oldFullSet.size >= 10 && newFullSet.size >= 10;
+  const oldSet = useFullKeys ? oldFullSet : oldNameSet;
+  const newSet = useFullKeys ? newFullSet : newNameSet;
+
+  const oldCount = oldSet.size;
+  const newCount = newSet.size;
+  const intersection = sizeOfIntersection(oldSet, newSet);
+  return { oldCount, newCount, intersection, useFullKeys };
+}
+
 /**
  * Best-effort reconciliation for WoW guild renames.
  *
@@ -4238,91 +4509,12 @@ async function cleanupOrphanWishes(
 async function reconcileRenamedGuildIfPossible(
   supabase: ServiceClient,
   userId: string,
-  guildInfo: Pick<GuildInfo, 'name' | 'server' | 'region' | 'faction'>
+  guildInfo: RenameGuildInfo
 ): Promise<string | null> {
   try {
-    // Owner candidates (strongest signal: this is the guild whose data the GM cares about).
-    const { data: ownerCandidates, error: ownerCandidatesError } = await supabase
-      .from('guilds')
-      .select('id, name, owner_id, faction')
-      .eq('region', guildInfo.region)
-      .eq('server', guildInfo.server)
-      .eq('owner_id', userId)
-      .neq('name', guildInfo.name);
 
-    if (ownerCandidatesError) {
-      log.error('Error loading owner candidates for rename reconciliation:', ownerCandidatesError);
-    }
-
-    // GM candidates via guild_members (works when membership still exists).
-    const { data: gmMembershipRows, error: gmMembershipError } = await supabase
-      .from('guild_members')
-      .select('guild_id, guilds(id, name, server, region, faction)')
-      .eq('user_id', userId)
-      .eq('role', 'gm');
-
-    if (gmMembershipError) {
-      log.error('Error loading GM membership candidates for rename reconciliation:', gmMembershipError);
-    }
-
-    const gmGuildCandidates = (gmMembershipRows || [])
-      .map((row) => row.guilds)
-      .filter(Boolean)
-      .filter((g) =>
-        String(g.region).toLowerCase() === String(guildInfo.region).toLowerCase() &&
-        String(g.server).toLowerCase() === String(guildInfo.server).toLowerCase() &&
-        String(g.name) !== String(guildInfo.name)
-      )
-      .map((g) => ({
-        id: g.id,
-        name: g.name,
-        faction: g.faction ?? null,
-      }));
-
-    type GuildCandidate = Pick<Database['public']['Tables']['guilds']['Row'], 'id' | 'name' | 'faction'>;
-    const byId = new Map<string, GuildCandidate>();
-    for (const c of [...(ownerCandidates || []), ...gmGuildCandidates]) {
-      if (!c?.id) continue;
-      byId.set(c.id, c);
-    }
-
-    const candidates = Array.from(byId.values());
-    if (candidates.length === 0) return null;
-
-    if (candidates.length > 1) {
-      const candidateList = candidates
-        .map((c) => `${sanitizePII(c.name, 'name')}(${sanitizePII(c.id, 'id')})`)
-        .join(', ');
-      log.info(
-        `Rename reconciliation skipped for ${sanitizePII(guildInfo.name, 'name')} on ${sanitizePII(guildInfo.server, 'name')}: multiple candidates (${candidates.length}): ${candidateList}`
-      );
-      return null;
-    }
-
-    const candidate = candidates[0];
-
-    const normalizeNameKey = (name: string | null | undefined) => {
-      const n = String(name ?? '').trim().toLowerCase();
-      if (!n || n === 'unknown') return null;
-      return n;
-    };
-
-    const normalizeFullKey = (name: string | null | undefined, realmSlug: string | null | undefined) => {
-      const nameKey = normalizeNameKey(name);
-      const realmKey = String(realmSlug ?? '').trim().toLowerCase();
-      if (!nameKey) return null;
-      if (!realmKey || realmKey === 'unknown') return null;
-      return `${nameKey}-${realmKey}`;
-    };
-
-    const sizeOfIntersection = (a: Set<string>, b: Set<string>) => {
-      let count = 0;
-      const [small, big] = a.size <= b.size ? [a, b] : [b, a];
-      for (const v of small) {
-        if (big.has(v)) count++;
-      }
-      return count;
-    };
+    const candidate = await findRenameCandidate(supabase, userId, guildInfo);
+    if (!candidate) return null;
 
     // Extra safety: ensure the *old* guild name is actually not found on Blizzard.
     // If it is found, it likely represents a different, still-existing guild on the same realm.
@@ -4347,50 +4539,9 @@ async function reconcileRenamedGuildIfPossible(
       return null;
     }
 
-    // Extra safety: ensure the new guild shares a strong member overlap with the cached old guild.
-    // This reduces false positives for "disband + new guild" scenarios.
-    const cachedOldMembers = await fetchAllGuildRosterCacheMembersForOverlap(supabase, candidate.id);
-    const oldNameSet = new Set<string>();
-    const oldFullSet = new Set<string>();
-    for (const row of cachedOldMembers) {
-      const nameKey = normalizeNameKey(row.character_name);
-      if (nameKey) oldNameSet.add(nameKey);
-      const fullKey = normalizeFullKey(row.character_name, row.character_realm_slug);
-      if (fullKey) oldFullSet.add(fullKey);
-    }
-
-    const newRoster = await fetchPublicGuildRosterWithDiagnostics(
-      guildInfo.region,
-      guildInfo.server,
-      guildInfo.name,
-      guildInfo.server
-    );
-
-    if (!newRoster.data) {
-      log.info(
-        `Rename reconciliation skipped: could not fetch new guild members for ${sanitizePII(guildInfo.name, 'name')} on ${sanitizePII(guildInfo.server, 'name')}.`
-      );
-      return null;
-    }
-
-    const newNameSet = new Set<string>();
-    const newFullSet = new Set<string>();
-    for (const m of (newRoster.data.members || [])) {
-      const name = m?.character?.name;
-      const realmSlug = m?.character?.realm?.slug;
-      const nameKey = normalizeNameKey(name);
-      if (nameKey) newNameSet.add(nameKey);
-      const fullKey = normalizeFullKey(name, realmSlug);
-      if (fullKey) newFullSet.add(fullKey);
-    }
-
-    const useFullKeys = oldFullSet.size >= 10 && newFullSet.size >= 10;
-    const oldSet = useFullKeys ? oldFullSet : oldNameSet;
-    const newSet = useFullKeys ? newFullSet : newNameSet;
-
-    const oldCount = oldSet.size;
-    const newCount = newSet.size;
-    const intersection = sizeOfIntersection(oldSet, newSet);
+    const evidence = await getRenameEvidence(supabase, candidate.id, guildInfo);
+    if (!evidence) return null;
+    const { oldCount, newCount, intersection, useFullKeys } = evidence;
 
     if (oldCount === 0 || newCount === 0) {
       log.info(
@@ -4399,16 +4550,7 @@ async function reconcileRenamedGuildIfPossible(
       return null;
     }
 
-    const minCount = Math.min(oldCount, newCount);
-    const maxCount = Math.max(oldCount, newCount);
-    const overlapOfSmaller = minCount > 0 ? intersection / minCount : 0;
-    const sizeRatio = maxCount > 0 ? minCount / maxCount : 0;
-
-    const strongOverlap =
-      // Small guilds: require near-identical size and full containment
-      (minCount < 10
-        ? minCount >= 2 && intersection === minCount && sizeRatio >= 0.7
-        : intersection >= 10 && overlapOfSmaller >= 0.8 && sizeRatio >= 0.7);
+    const { overlapOfSmaller, sizeRatio, strongOverlap } = compareMembershipOverlap(oldCount, newCount, intersection);
 
     if (!strongOverlap) {
       log.info(
@@ -4443,10 +4585,180 @@ async function reconcileRenamedGuildIfPossible(
   }
 }
 
+async function findExistingGuild(supabase: ServiceClient, userId: string, guildInfo: GuildInfo) {
+  const { data: existingGuildInitial, error: guildLookupError } = await supabase
+    .from('guilds')
+    .select('id, owner_id, faction, server')
+    .eq('name', guildInfo.name)
+    .eq('server', guildInfo.server)
+    .eq('region', guildInfo.region)
+    .maybeSingle();
+
+  if (guildLookupError) {
+    log.error(`Error looking up guild ${sanitizePII(guildInfo.name, 'name')}:`, guildLookupError);
+    return null;
+  }
+
+  let existingGuild = existingGuildInitial;
+
+  if (!existingGuild) {
+    const { data: guildCandidates, error: guildCandidatesError } = await supabase
+      .from('guilds')
+      .select('id, owner_id, faction, server')
+      .eq('name', guildInfo.name)
+      .eq('region', guildInfo.region);
+
+    if (guildCandidatesError) {
+      log.error(`Error loading guild candidates for ${sanitizePII(guildInfo.name, 'name')}:`, guildCandidatesError);
+    } else if (guildCandidates?.length) {
+      const normalizedMatches = guildCandidates.filter((candidate: { server: string }) =>
+        normalizeRealmKey(candidate.server) === normalizeRealmKey(guildInfo.server)
+      );
+
+      if (normalizedMatches.length > 0) {
+        existingGuild = normalizedMatches[0];
+        if (normalizedMatches.length > 1) {
+          log.info(
+            `Multiple normalized realm matches found for ${sanitizePII(guildInfo.name, 'name')} on ${sanitizePII(guildInfo.server, 'name')}; using first candidate ${sanitizePII(existingGuild.id, 'id')}`
+          );
+        }
+      }
+    }
+  }
+
+  if (!existingGuild && guildInfo.isGM) {
+    // Attempt to reconcile renamed guilds BEFORE we create a new record.
+    // This prevents orphaning existing data when Blizzard guild names change.
+    const reconciledGuildId = await reconcileRenamedGuildIfPossible(supabase, userId, guildInfo);
+    if (reconciledGuildId) {
+      const { data: reconciledGuild, error: reconciledGuildError } = await supabase
+        .from('guilds')
+        .select('id, owner_id, faction, server')
+        .eq('id', reconciledGuildId)
+        .maybeSingle();
+
+      if (reconciledGuildError) {
+        log.error('Error reloading reconciled guild:', reconciledGuildError);
+      } else {
+        existingGuild = reconciledGuild;
+      }
+    }
+  }
+  return { existingGuild };
+}
+
+async function syncExistingGuild(
+  supabase: ServiceClient,
+  userId: string,
+  guildInfo: GuildInfo,
+  existingGuild: Pick<Database['public']['Tables']['guilds']['Row'], 'id' | 'owner_id' | 'server' | 'faction'>,
+) {
+  const guildId = existingGuild.id;
+  log.debug(`Guild ${sanitizePII(guildInfo.name, 'name')} already exists (id: ${sanitizePII(guildId, 'id')})`);
+
+  if (shouldRepairGuildServerDisplay(existingGuild.server, guildInfo.server)) {
+    log.info(
+      `Repairing stored realm display name for ${sanitizePII(guildInfo.name, 'name')} from ${sanitizePII(existingGuild.server, 'name')} to ${sanitizePII(guildInfo.server, 'name')}`
+    );
+    await supabase
+      .from('guilds')
+      .update({ server: guildInfo.server })
+      .eq('id', guildId);
+  }
+
+  // Update faction if it changed in Battle.net (source of truth)
+  if (existingGuild.faction !== guildInfo.faction) {
+    log.info(`Updating faction for guild ${sanitizePII(guildInfo.name, 'name')} from ${existingGuild.faction} to ${guildInfo.faction}`);
+    await supabase
+      .from('guilds')
+      .update({ faction: guildInfo.faction })
+      .eq('id', guildId);
+  }
+  // Handle ownership changes
+  if (existingGuild.owner_id === userId && guildInfo.isGM === false) {
+    // User lost GM status - revoke ownership
+    log.info(`User lost GM status for guild ${sanitizePII(guildInfo.name, 'name')}, revoking ownership...`);
+    await supabase
+      .from('guilds')
+      .update({ owner_id: null })
+      .eq('id', guildId);
+  } else if (existingGuild.owner_id === null && guildInfo.isGM) {
+    // Guild is orphan and user is GM - claim ownership
+    log.info(`Guild ${sanitizePII(guildInfo.name, 'name')} is orphan and user is GM, claiming ownership...`);
+    await supabase
+      .from('guilds')
+      .update({ owner_id: userId })
+      .eq('id', guildId);
+    await syncExistingMembers(supabase, guildId, guildInfo.name, guildInfo.serverSlug, guildInfo.region);
+  } else if (existingGuild.owner_id !== null && existingGuild.owner_id !== userId && guildInfo.isGM) {
+    // Battle.net is source of truth: new GM takes ownership immediately
+    log.info(`User is now GM in WoW for guild ${sanitizePII(guildInfo.name, 'name')}, transferring ownership...`);
+
+    const previousOwnerId = existingGuild.owner_id;
+
+    await supabase
+      .from('guilds')
+      .update({ owner_id: userId })
+      .eq('id', guildId);
+
+    await supabase
+      .from('guild_members')
+      .update({ role: 'member' })
+      .eq('guild_id', guildId)
+      .eq('user_id', previousOwnerId);
+
+    await syncExistingMembers(supabase, guildId, guildInfo.name, guildInfo.serverSlug, guildInfo.region);
+  }
+
+}
+
+async function syncGuildMembership(
+  supabase: ServiceClient,
+  guildId: string,
+  userId: string,
+  guildInfo: GuildInfo,
+) {
+  // Check/update membership
+  const { data: existingMembership } = await supabase
+    .from('guild_members')
+    .select('id, role')
+    .eq('guild_id', guildId)
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  const role = guildInfo.isGM ? 'gm' : 'member';
+
+  if (existingMembership) {
+    if (guildInfo.isGM !== null && existingMembership.role !== role) {
+      await supabase
+        .from('guild_members')
+        .update({ role })
+        .eq('id', existingMembership.id);
+      log.debug(`Updated user role from ${existingMembership.role} to ${role} for guild ${sanitizePII(guildInfo.name, 'name')}`);
+    }
+  } else {
+    const { error: insertError } = await supabase
+      .from('guild_members')
+      .insert({
+        guild_id: guildId,
+        user_id: userId,
+        role,
+        status: 'potential',
+      });
+
+    if (insertError) {
+      log.error(`Failed to join guild ${sanitizePII(guildInfo.name, 'name')}:`, insertError);
+    } else {
+      log.info(`User joined guild ${sanitizePII(guildInfo.name, 'name')} as ${role}`);
+    }
+  }
+
+}
+
 /**
  * Auto-creates or joins app guilds based on WoW guild memberships.
  * Handles ownership based on GM status - Battle.net is the source of truth.
- * 
+ *
  * @param supabase - Supabase client
  * @param userId - User ID to process guilds for
  * @param guildMemberships - Array of guild membership data from WoW
@@ -4466,8 +4778,8 @@ async function autoJoinGuilds(
     for (const membership of guildMemberships) {
       const guildKey = `${membership.guildName.toLowerCase()}-${membership.guildRealmSlug}`;
       const existing = uniqueGuilds.get(guildKey);
-      const isGM = membership.rankIndex === 0;
-      
+      const isGM = mergeGuildMasterStatus(existing ? existing.isGM : undefined, membership.rankIndex);
+
       if (!existing) {
         uniqueGuilds.set(guildKey, {
           name: membership.guildName,
@@ -4477,8 +4789,8 @@ async function autoJoinGuilds(
           region,
           isGM,
         });
-      } else if (isGM && !existing.isGM) {
-        existing.isGM = true;
+      } else {
+        existing.isGM = isGM;
       }
     }
 
@@ -4487,123 +4799,14 @@ async function autoJoinGuilds(
 
     for (const [, guildInfo] of uniqueGuilds) {
       try {
-        const { data: existingGuildInitial, error: guildLookupError } = await supabase
-          .from('guilds')
-          .select('id, owner_id, faction, server')
-          .eq('name', guildInfo.name)
-          .eq('server', guildInfo.server)
-          .eq('region', guildInfo.region)
-          .maybeSingle();
-
-        if (guildLookupError) {
-          log.error(`Error looking up guild ${sanitizePII(guildInfo.name, 'name')}:`, guildLookupError);
-          continue;
-        }
-
-        let existingGuild = existingGuildInitial;
+        if (!allowCleanup && guildInfo.isGM === false) guildInfo.isGM = null;
+        const lookup = await findExistingGuild(supabase, userId, guildInfo);
+        if (!lookup) continue;
+        const { existingGuild } = lookup;
         let guildId: string;
-
-        if (!existingGuild) {
-          const { data: guildCandidates, error: guildCandidatesError } = await supabase
-            .from('guilds')
-            .select('id, owner_id, faction, server')
-            .eq('name', guildInfo.name)
-            .eq('region', guildInfo.region);
-
-          if (guildCandidatesError) {
-            log.error(`Error loading guild candidates for ${sanitizePII(guildInfo.name, 'name')}:`, guildCandidatesError);
-          } else if (guildCandidates?.length) {
-            const normalizedMatches = guildCandidates.filter((candidate: { server: string }) =>
-              normalizeRealmKey(candidate.server) === normalizeRealmKey(guildInfo.server)
-            );
-
-            if (normalizedMatches.length > 0) {
-              existingGuild = normalizedMatches[0];
-              if (normalizedMatches.length > 1) {
-                log.info(
-                  `Multiple normalized realm matches found for ${sanitizePII(guildInfo.name, 'name')} on ${sanitizePII(guildInfo.server, 'name')}; using first candidate ${sanitizePII(existingGuild.id, 'id')}`
-                );
-              }
-            }
-          }
-        }
-
-        if (!existingGuild && guildInfo.isGM) {
-          // Attempt to reconcile renamed guilds BEFORE we create a new record.
-          // This prevents orphaning existing data when Blizzard guild names change.
-          const reconciledGuildId = await reconcileRenamedGuildIfPossible(supabase, userId, guildInfo);
-          if (reconciledGuildId) {
-            const { data: reconciledGuild, error: reconciledGuildError } = await supabase
-              .from('guilds')
-              .select('id, owner_id, faction, server')
-              .eq('id', reconciledGuildId)
-              .maybeSingle();
-
-            if (reconciledGuildError) {
-              log.error('Error reloading reconciled guild:', reconciledGuildError);
-            } else {
-              existingGuild = reconciledGuild;
-            }
-          }
-        }
-
         if (existingGuild) {
           guildId = existingGuild.id;
-          log.debug(`Guild ${sanitizePII(guildInfo.name, 'name')} already exists (id: ${sanitizePII(guildId, 'id')})`);
-
-          if (shouldRepairGuildServerDisplay(existingGuild.server, guildInfo.server)) {
-            log.info(
-              `Repairing stored realm display name for ${sanitizePII(guildInfo.name, 'name')} from ${sanitizePII(existingGuild.server, 'name')} to ${sanitizePII(guildInfo.server, 'name')}`
-            );
-            await supabase
-              .from('guilds')
-              .update({ server: guildInfo.server })
-              .eq('id', guildId);
-          }
-
-          // Update faction if it changed in Battle.net (source of truth)
-          if (existingGuild.faction !== guildInfo.faction) {
-            log.info(`Updating faction for guild ${sanitizePII(guildInfo.name, 'name')} from ${existingGuild.faction} to ${guildInfo.faction}`);
-            await supabase
-              .from('guilds')
-              .update({ faction: guildInfo.faction })
-              .eq('id', guildId);
-          }
-          // Handle ownership changes
-          if (existingGuild.owner_id === userId && !guildInfo.isGM) {
-            // User lost GM status - revoke ownership
-            log.info(`User lost GM status for guild ${sanitizePII(guildInfo.name, 'name')}, revoking ownership...`);
-            await supabase
-              .from('guilds')
-              .update({ owner_id: null })
-              .eq('id', guildId);
-          } else if (existingGuild.owner_id === null && guildInfo.isGM) {
-            // Guild is orphan and user is GM - claim ownership
-            log.info(`Guild ${sanitizePII(guildInfo.name, 'name')} is orphan and user is GM, claiming ownership...`);
-            await supabase
-              .from('guilds')
-              .update({ owner_id: userId })
-              .eq('id', guildId);
-            await syncExistingMembers(supabase, guildId, guildInfo.name, guildInfo.serverSlug, guildInfo.region);
-          } else if (existingGuild.owner_id !== null && existingGuild.owner_id !== userId && guildInfo.isGM) {
-            // Battle.net is source of truth: new GM takes ownership immediately
-            log.info(`User is now GM in WoW for guild ${sanitizePII(guildInfo.name, 'name')}, transferring ownership...`);
-            
-            const previousOwnerId = existingGuild.owner_id;
-            
-            await supabase
-              .from('guilds')
-              .update({ owner_id: userId })
-              .eq('id', guildId);
-
-            await supabase
-              .from('guild_members')
-              .update({ role: 'member' })
-              .eq('guild_id', guildId)
-              .eq('user_id', previousOwnerId);
-
-            await syncExistingMembers(supabase, guildId, guildInfo.name, guildInfo.serverSlug, guildInfo.region);
-          }
+          await syncExistingGuild(supabase, userId, guildInfo, existingGuild);
         } else {
           // Create new guild
           const { data: newGuild, error: createGuildError } = await supabase
@@ -4627,41 +4830,7 @@ async function autoJoinGuilds(
           guildId = newGuild.id;
           log.info(`Created guild ${sanitizePII(guildInfo.name, 'name')} (id: ${sanitizePII(guildId, 'id')}) ${guildInfo.isGM ? 'with user as owner' : 'as orphan'}`);
         }
-
-        // Check/update membership
-        const { data: existingMembership } = await supabase
-          .from('guild_members')
-          .select('id, role')
-          .eq('guild_id', guildId)
-          .eq('user_id', userId)
-          .maybeSingle();
-
-        const role = guildInfo.isGM ? 'gm' : 'member';
-
-        if (existingMembership) {
-          if (existingMembership.role !== role) {
-            await supabase
-              .from('guild_members')
-              .update({ role })
-              .eq('id', existingMembership.id);
-            log.debug(`Updated user role from ${existingMembership.role} to ${role} for guild ${sanitizePII(guildInfo.name, 'name')}`);
-          }
-        } else {
-          const { error: insertError } = await supabase
-            .from('guild_members')
-            .insert({
-              guild_id: guildId,
-              user_id: userId,
-              role,
-              status: 'potential',
-            });
-          
-          if (insertError) {
-            log.error(`Failed to join guild ${sanitizePII(guildInfo.name, 'name')}:`, insertError);
-          } else {
-            log.info(`User joined guild ${sanitizePII(guildInfo.name, 'name')} as ${role}`);
-          }
-        }
+        await syncGuildMembership(supabase, guildId, userId, guildInfo);
       } catch (err) {
         log.error(`Error processing guild ${sanitizePII(guildInfo.name, 'name')}:`, err);
       }
@@ -4684,7 +4853,7 @@ async function autoJoinGuilds(
 /**
  * Syncs existing users who have this guild in wow_guild_memberships to guild_members.
  * Called when a GM claims an orphan guild to add all existing WoW guild members.
- * 
+ *
  * @param supabase - Supabase client
  * @param guildId - App guild ID
  * @param guildName - Guild name for lookup
