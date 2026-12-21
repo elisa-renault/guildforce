@@ -98,7 +98,7 @@ export const useCommandPaletteSearch = ({
         .map(mapRecentRowToCommandItem)
         .filter((item): item is CommandPaletteItem => Boolean(item));
       const recentGuilds: CommandPaletteItem[] = (recentGuildsQuery.data || [])
-        .map((preference) => {
+        .map((preference): CommandPaletteItem | null => {
           const guild = guildsById.get(preference.guild_id);
           if (!guild) return null;
 

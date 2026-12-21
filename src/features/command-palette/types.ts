@@ -35,7 +35,7 @@ export interface CommandPaletteItem {
   subtitle?: string | null;
   href?: string | null;
   guildId?: string | null;
-  metadata?: Record<string, unknown>;
+  metadata?: Record<string, Json | undefined>;
   keywords?: string[];
   score?: number;
   recentCount?: number;

@@ -326,15 +326,13 @@ export const GuildVaultSurface = ({
   const openEditDrawer = async (secret: GuildSecretSummary) => {
     setEditingSecret(secret);
     const nextRules = await loadAccessDraftForSecret(secret.id);
+    const payload = revealedSecrets[secret.id]?.payload;
 
     setForm({
       label: secret.label,
       serviceUrl: secret.service_url || '',
       secretKind: secret.secret_kind,
-      credentialUsername:
-        revealedSecrets[secret.id] && 'password' in revealedSecrets[secret.id].payload
-          ? revealedSecrets[secret.id].payload.username
-          : '',
+      credentialUsername: payload && 'password' in payload ? payload.username : '',
       credentialPassword: '',
       genericValue: '',
       recoveryCodes: '',
@@ -774,6 +772,7 @@ export const GuildVaultSurface = ({
         <div className="space-y-2">
           {secrets.map((secret) => {
             const revealed = revealedSecrets[secret.id];
+            const credentials = revealed && 'password' in revealed.payload ? revealed.payload : null;
             const showAccessEditor = Boolean(accessEditorOpen[secret.id]);
             const accessDraft = accessDrafts[secret.id] ?? createEmptyGuildSecretAccessRulesCompact();
             const accessSummary = summarizeCompactAccessRules(accessDraft, {
@@ -928,7 +927,7 @@ export const GuildVaultSurface = ({
                       <Progress value={progressValue} className="h-1.5 w-full sm:w-40" />
                     </div>
 
-                    {'password' in revealed.payload ? (
+                    {credentials ? (
                       <div className="grid gap-3 md:grid-cols-2">
                         <div className="rounded-md border border-border/20 bg-background/40 p-3">
                           <div className="flex items-center justify-between gap-2">
@@ -938,14 +937,14 @@ export const GuildVaultSurface = ({
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                              onClick={() => handleCopyText(revealed.payload.username)}
+                              onClick={() => handleCopyText(credentials.username)}
                               title={vault.actions.copyUsername}
                             >
                               <Copy className="h-3.5 w-3.5" />
                               <span className="sr-only">{vault.actions.copyUsername}</span>
                             </Button>
                           </div>
-                          <div className="mt-1 break-all font-mono text-sm">{revealed.payload.username || '-'}</div>
+                          <div className="mt-1 break-all font-mono text-sm">{credentials.username || '-'}</div>
                         </div>
                         <div className="rounded-md border border-border/20 bg-background/40 p-3">
                           <div className="flex items-center justify-between gap-2">
@@ -955,14 +954,14 @@ export const GuildVaultSurface = ({
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                              onClick={() => handleCopyText(revealed.payload.password)}
+                              onClick={() => handleCopyText(credentials.password)}
                               title={vault.actions.copyPassword}
                             >
                               <Copy className="h-3.5 w-3.5" />
                               <span className="sr-only">{vault.actions.copyPassword}</span>
                             </Button>
                           </div>
-                          <div className="mt-1 break-all font-mono text-sm">{revealed.payload.password}</div>
+                          <div className="mt-1 break-all font-mono text-sm">{credentials.password}</div>
                         </div>
                       </div>
                     ) : (

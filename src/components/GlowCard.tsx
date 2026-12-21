@@ -1,8 +1,8 @@
-import { ReactNode, CSSProperties, MouseEvent, forwardRef } from 'react';
+import { ReactNode, CSSProperties, MouseEvent, forwardRef, type HTMLAttributes } from 'react';
 
 import { cn } from '@/lib/utils';
 
-interface GlowCardProps {
+interface GlowCardProps extends Pick<HTMLAttributes<HTMLDivElement>, 'onKeyDown' | 'role' | 'tabIndex'> {
   children: ReactNode;
   className?: string;
   hoverable?: boolean;
@@ -12,7 +12,7 @@ interface GlowCardProps {
 }
 
 export const GlowCard = forwardRef<HTMLDivElement, GlowCardProps>(
-  ({ children, className, hoverable = true, onClick, style, surface = 'panel' }, ref) => {
+  ({ children, className, hoverable = true, onClick, style, surface = 'panel', onKeyDown, role, tabIndex }, ref) => {
     const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
       const rect = e.currentTarget.getBoundingClientRect();
       const x = e.clientX - rect.left;
@@ -33,6 +33,9 @@ export const GlowCard = forwardRef<HTMLDivElement, GlowCardProps>(
           onClick && 'cursor-pointer',
           className
         )}
+        role={role}
+        tabIndex={tabIndex}
+        onKeyDown={onKeyDown}
         onClick={onClick}
         onMouseMove={hoverable ? handleMouseMove : undefined}
         style={style}

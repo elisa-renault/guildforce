@@ -13,7 +13,7 @@ const MAX_LOGS = 50;
 // Patterns to detect and redact sensitive data
 const SENSITIVE_PATTERNS = [
   // API keys and tokens
-  /(?:api[_-]?key|apikey|token|bearer|authorization|auth[_-]?token|access[_-]?token|refresh[_-]?token|secret[_-]?key|private[_-]?key)[\s]*[=:]\s*["']?[a-zA-Z0-9_\-\.]+["']?/gi,
+  /(?:api[_-]?key|apikey|token|bearer|authorization|auth[_-]?token|access[_-]?token|refresh[_-]?token|secret[_-]?key|private[_-]?key)[\s]*[=:]\s*["']?[a-zA-Z0-9_.-]+["']?/gi,
   // JWT tokens (header.payload.signature format)
   /eyJ[a-zA-Z0-9_-]*\.eyJ[a-zA-Z0-9_-]*\.[a-zA-Z0-9_-]*/g,
   // Supabase keys (anon and service role)
@@ -25,9 +25,9 @@ const SENSITIVE_PATTERNS = [
   // Credit card patterns (basic)
   /\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/g,
   // OAuth tokens
-  /(?:oauth|client[_-]?secret|client[_-]?id)[\s]*[=:]\s*["']?[a-zA-Z0-9_\-\.]+["']?/gi,
+  /(?:oauth|client[_-]?secret|client[_-]?id)[\s]*[=:]\s*["']?[a-zA-Z0-9_.-]+["']?/gi,
   // Battle.net tokens
-  /(?:battlenet|bnet)[_-]?(?:token|key|secret)[\s]*[=:]\s*["']?[a-zA-Z0-9_\-\.]+["']?/gi,
+  /(?:battlenet|bnet)[_-]?(?:token|key|secret)[\s]*[=:]\s*["']?[a-zA-Z0-9_.-]+["']?/gi,
 ];
 
 // Query parameters to strip from URLs

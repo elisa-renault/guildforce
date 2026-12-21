@@ -6,6 +6,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import { CommitmentStatus } from '@/components/CommitmentToggle';
+import { CosmicButton } from '@/components/CosmicButton';
 import { CosmicBackground } from '@/components/CosmicBackground';
 import { ContextualToolbar } from '@/components/layout/ContextualToolbar';
 import { PageContainer } from '@/components/layout/PageContainer';
@@ -465,17 +466,15 @@ const Wishes = () => {
           comment: w.comment || null,
         }));
 
-      const payload: Record<string, unknown> = {
+      const payload = {
         p_guild_id: guildId,
         p_roster_id: selectedRosterId,
         p_member_id: user.id,
         p_commitment_status: dbStatus,
         p_wishes: wishesPayload,
         p_manager_edit: false,
+        ...(seasonSupportMode === 'enabled' && selectedSeasonId ? { p_season_id: selectedSeasonId } : {}),
       };
-      if (seasonSupportMode === 'enabled' && selectedSeasonId) {
-        payload.p_season_id = selectedSeasonId;
-      }
       const { error } = await supabase.rpc('upsert_member_roster_wishes', payload);
       if (error) throw error;
 

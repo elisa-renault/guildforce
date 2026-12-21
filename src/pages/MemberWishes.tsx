@@ -25,7 +25,7 @@ import { WishValidationBadge } from '@/components/dashboard/WishValidationBadge'
 import { MemberWishEditor } from '@/components/dashboard/MemberWishEditor';
 import { RosterDecisionToggle } from '@/components/dashboard/RosterDecisionToggle';
 import { CommitmentStatus } from '@/components/CommitmentToggle';
-import { RosterSeasonOutcome, RosterSelectionStatus, ValidationStatus, WishData } from '@/types/guild';
+import { RosterSeasonOutcome, type RosterSelectionReasonCode, RosterSelectionStatus, ValidationStatus, WishData } from '@/types/guild';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui/sonner';
 import { useBattletagVisibility } from '@/hooks/useBattletagVisibility';
@@ -60,7 +60,7 @@ interface SeasonMemberDetails {
   seasonStatus: string | null;
   locked: boolean;
   selectionStatus: RosterSelectionStatus;
-  selectionReasonCode: string | null;
+  selectionReasonCode: RosterSelectionReasonCode | null;
   selectionComment: string | null;
   selectionDecidedBy: string | null;
   selectionDecidedAt: string | null;
@@ -81,7 +81,7 @@ interface RosterSeasonTableRow {
   locked: boolean;
   wishes: unknown;
   selection_status: RosterSelectionStatus;
-  selection_reason_code: string | null;
+  selection_reason_code: RosterSelectionReasonCode | null;
   selection_comment: string | null;
   selection_decided_by: string | null;
   selection_decided_at: string | null;
@@ -648,7 +648,7 @@ const MemberWishes = () => {
 
     setSavingWishes(true);
     try {
-      const payload: Record<string, unknown> = {
+      const payload = {
         p_guild_id: guild.id,
         p_roster_id: rosterId,
         p_member_id: memberId,
@@ -661,10 +661,8 @@ const MemberWishes = () => {
             comment: wish.comment || null,
           })),
         p_manager_edit: canEditAsManager,
+        ...(seasonSupportMode === 'enabled' && selectedSeasonId ? { p_season_id: selectedSeasonId } : {}),
       };
-      if (seasonSupportMode === 'enabled' && selectedSeasonId) {
-        payload.p_season_id = selectedSeasonId;
-      }
       const { error } = await supabase.rpc('upsert_member_roster_wishes', payload);
       if (error) throw error;
 

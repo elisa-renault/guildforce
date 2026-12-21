@@ -28,7 +28,7 @@ describe('guild vault helpers', () => {
   });
 
   it('formats recovery codes as one-per-line content', () => {
-    const payload = { codes: ['ABC-123', 'XYZ-999'] } as const;
+    const payload = { codes: ['ABC-123', 'XYZ-999'] };
 
     expect(formatSecretPayloadForClipboard(payload)).toBe('ABC-123\nXYZ-999');
     expect(formatSecretPayloadForDisplay(payload)).toEqual([

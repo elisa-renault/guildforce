@@ -12,6 +12,7 @@ import {
   getLocalizedSpecName,
   getSpecById,
   getRolesFromSpecs,
+  type Role,
   wowClasses,
 } from '@/data/wowClasses';
 import { CosmicBackground } from '@/components/CosmicBackground';
@@ -1332,13 +1333,14 @@ const RosterWishes = () => {
         p_season_id: selectedSeasonId,
       });
       if (error) throw error;
-      const result = (data || {}) as Record<string, unknown>;
+      const result = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+      const count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : 0;
       toast({
         title: t.wishes.memberDetail.historyEvent.syncDeltaApplied,
         description: interpolateMessage(t.wishes.memberDetail.syncDeltaSummary, {
-          added: result.added_or_refreshed_count ?? 0,
-          leftRoster: result.left_roster_count ?? 0,
-          leftGuild: result.left_guild_count ?? 0,
+          added: count(result.added_or_refreshed_count),
+          leftRoster: count(result.left_roster_count),
+          leftGuild: count(result.left_guild_count),
         }),
       });
       await fetchWishes();
@@ -1613,17 +1615,15 @@ const RosterWishes = () => {
 
     setSavingExternalWish(true);
     try {
-      const payload: Record<string, unknown> = {
+      const payload = {
         p_roster_id: selectedRosterId,
         p_roster_cache_id: externalCandidateId,
         p_class_id: externalClassId,
         p_spec_ids: [],
         p_comment: externalComment.trim() || null,
         p_commitment_status: 'potential',
+        ...(seasonSupportMode === 'enabled' && selectedSeasonId ? { p_season_id: selectedSeasonId } : {}),
       };
-      if (seasonSupportMode === 'enabled' && selectedSeasonId) {
-        payload.p_season_id = selectedSeasonId;
-      }
       const { error } = await supabase.rpc('upsert_external_member_wish', payload);
       if (error) throw error;
 
@@ -1893,17 +1893,15 @@ const RosterWishes = () => {
           throw new Error(s('roster_wishes.external_first_wish_required'));
         }
 
-        const payload: Record<string, unknown> = {
+        const payload = {
           p_roster_id: selectedRosterId,
           p_roster_cache_id: currentMember.rosterCacheId,
           p_class_id: primaryWish.classId,
           p_spec_ids: primaryWish.specIds,
           p_comment: primaryWish.comment || null,
           p_commitment_status: dbStatus,
+          ...(seasonSupportMode === 'enabled' && selectedSeasonId ? { p_season_id: selectedSeasonId } : {}),
         };
-        if (seasonSupportMode === 'enabled' && selectedSeasonId) {
-          payload.p_season_id = selectedSeasonId;
-        }
         const { error } = await supabase.rpc('upsert_external_member_wish', payload);
         if (error) throw error;
         } else {
@@ -1915,17 +1913,15 @@ const RosterWishes = () => {
             comment: w.comment || null,
           }));
 
-        const payload: Record<string, unknown> = {
+        const payload = {
           p_guild_id: guildId,
           p_roster_id: selectedRosterId,
           p_member_id: editingUserId,
           p_commitment_status: dbStatus,
           p_wishes: wishesPayload,
           p_manager_edit: canEditAsManager,
+          ...(seasonSupportMode === 'enabled' && selectedSeasonId ? { p_season_id: selectedSeasonId } : {}),
         };
-        if (seasonSupportMode === 'enabled' && selectedSeasonId) {
-          payload.p_season_id = selectedSeasonId;
-        }
         const { error } = await supabase.rpc('upsert_member_roster_wishes', payload);
         if (error) throw error;
 

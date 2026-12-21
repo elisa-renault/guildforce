@@ -5,12 +5,13 @@ import type {
   CommandPaletteServerResult,
 } from './types';
 
+import type { Json } from '@/integrations/supabase/types';
 import { getGuildPath } from '@/lib/guildSlug';
 
 
-const toRecord = (value: unknown): Record<string, unknown> => {
+const toRecord = (value: Json): Record<string, Json | undefined> => {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
+    return value;
   }
 
   return {};

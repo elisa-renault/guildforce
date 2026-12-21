@@ -21,7 +21,7 @@ import { useState } from 'react';
 interface InlineWishEditorProps {
   wish: WishData;
   choiceIndex: number;
-  onChange: (field: keyof WishData, value: any) => void;
+  onChange: <K extends keyof WishData>(field: K, value: WishData[K]) => void;
   usedClassIds?: string[];
   disabled?: boolean;
 }

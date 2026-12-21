@@ -248,7 +248,7 @@ export const BattleNetConnect: React.FC<BattleNetConnectProps> = ({ embedded = f
 
       if (isBattleNetResyncAlreadyRunning(error)) {
         log.debug('Manual Battle.net resync skipped: already running');
-        toast(t.battlenet.syncing);
+        toast(t.guildSettings.syncing);
         return;
       }
 
@@ -292,7 +292,7 @@ export const BattleNetConnect: React.FC<BattleNetConnectProps> = ({ embedded = f
 
       if (isBattleNetResyncAlreadyRunning(error, payload)) {
         log.debug('Manual Battle.net resync skipped: already running');
-        toast(t.battlenet.syncing);
+        toast(t.guildSettings.syncing);
         return;
       }
 
@@ -306,7 +306,7 @@ export const BattleNetConnect: React.FC<BattleNetConnectProps> = ({ embedded = f
         backendError.toLowerCase().includes('cannot be refreshed');
 
       if (mustReconnect) {
-        toast.error(t.battlenet.resyncTokenExpired);
+        toast.error(t.battlenet.errorTokenExpired);
         await handleDisconnect();
         await handleConnect(connectedRegion ?? selectedRegion);
         return;
@@ -366,7 +366,7 @@ export const BattleNetConnect: React.FC<BattleNetConnectProps> = ({ embedded = f
           </div>
           
           <CosmicButton
-            onClick={handleConnect}
+            onClick={() => handleConnect()}
             disabled={isLoading}
             loading={isLoading}
             className="w-full"

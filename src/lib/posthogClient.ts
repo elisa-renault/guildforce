@@ -8,7 +8,10 @@ import { sanitizePostHogCapture } from '@/lib/posthogPrivacy';
 
 let initialized = false;
 
-export const syncPostHogConsentState = (client: PostHog, analyticsAllowed: boolean) => {
+export const syncPostHogConsentState = (
+  client: Pick<PostHog, 'has_opted_out_capturing' | 'opt_in_capturing' | 'opt_out_capturing' | 'reset'>,
+  analyticsAllowed: boolean,
+) => {
   if (analyticsAllowed) {
     if (client.has_opted_out_capturing()) {
       client.opt_in_capturing();

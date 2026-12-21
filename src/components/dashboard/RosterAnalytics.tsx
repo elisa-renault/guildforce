@@ -1300,14 +1300,14 @@ export const RosterAnalytics = ({
       value: rangeStats.melee.count,
       players: rangeStats.melee.players,
       color: rangeColorMap.melee,
-      key: 'melee',
+      key: 'melee' as const,
     },
     {
       name: t.dashboard.ranged,
       value: rangeStats.ranged.count,
       players: rangeStats.ranged.players,
       color: rangeColorMap.ranged,
-      key: 'ranged',
+      key: 'ranged' as const,
     },
   ].filter(d => d.value > 0);
   const hoveredRangeStat = hoveredRangeKey
@@ -1442,7 +1442,7 @@ export const RosterAnalytics = ({
                 <Separator />
                 <div>
                   <h4 className="mb-2 text-sm font-medium">{t.dashboard.commitment}</h4>
-                  {renderFilterChoice({
+                  {renderFilterChoice<CommitmentFilter>({
                     value: commitmentFilter,
                     options: commitmentOptions,
                     clearValue: 'all',
@@ -1555,7 +1555,7 @@ export const RosterAnalytics = ({
               <div className="space-y-3">
                 <div>
                   <h4 className="mb-2 text-sm font-medium">{t.dashboard.specializationScope}</h4>
-                  {renderFilterChoice({
+                  {renderFilterChoice<SpecScopeFilter>({
                     value: specScopeFilter,
                     options: specScopeOptions,
                     onValueChange: setSpecScopeFilter,
@@ -1564,7 +1564,7 @@ export const RosterAnalytics = ({
                 <Separator />
                 <div>
                   <h4 className="mb-2 text-sm font-medium">{s('dashboard.roster_filters.roles_title')}</h4>
-                  {renderFilterChoice({
+                  {renderFilterChoice<RoleFilter>({
                     value: roleFilter,
                     options: roleOptions,
                     clearValue: 'all',
@@ -1574,7 +1574,7 @@ export const RosterAnalytics = ({
                 <Separator />
                 <div>
                   <h4 className="mb-2 text-sm font-medium">{t.dashboard.range}</h4>
-                  {renderFilterChoice({
+                  {renderFilterChoice<RangeFilter>({
                     value: rangeFilter,
                     options: rangeOptions,
                     clearValue: 'all',

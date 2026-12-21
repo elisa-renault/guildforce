@@ -9,7 +9,7 @@ interface MemberWishEditorProps {
   wishes: WishData[];
   status: CommitmentStatus;
   saving: boolean;
-  onWishChange: (index: number, field: keyof WishData, value: any) => void;
+  onWishChange: <K extends keyof WishData>(index: number, field: K, value: WishData[K]) => void;
   onStatusChange: (status: CommitmentStatus) => void;
   onSave: () => void;
   onCancel: () => void;

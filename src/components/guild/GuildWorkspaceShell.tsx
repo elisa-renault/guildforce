@@ -217,14 +217,13 @@ export const GuildWorkspaceShell = ({
 
     let cancelled = false;
 
-    supabase
-      .rpc('has_any_guild_secret_access', {
-        p_guild_id: guildId,
-        p_user_id: userId,
-      })
-      .then(({ data }) => {
+    Promise.resolve(supabase.rpc('has_any_guild_secret_access', {
+      p_guild_id: guildId,
+      p_user_id: userId,
+    }))
+      .then(({ data, error }) => {
         if (!cancelled) {
-          setResolvedVaultAccess(Boolean(data));
+          setResolvedVaultAccess(!error && data === true);
         }
       })
       .catch(() => {
