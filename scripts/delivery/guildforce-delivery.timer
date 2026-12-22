@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for a verified Guildforce main release
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=3min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

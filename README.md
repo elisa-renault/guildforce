@@ -85,12 +85,15 @@ npm run test
 
 ## Deployment
 
-GitHub Actions runs `npm run verify:quick`, `npm run typecheck` and `npm run verify:full` on pushes to `main` and `codex/**`. A successful run on `main` packages the site, the runtime configuration generator and the npm manifests. Publishing is separate from the GitHub workflow.
+GitHub Actions verifies pushes to `main` and `codex/**`. Run `npm run ci:runtime` to build the app and audit the six public routes in Chromium. A local preview serves sample legal pages and release notes. Both axe and contrast checks require the expected URL, a rendered heading and complete route coverage. Private sessions are separate from CI.
 
-1. Verify the commit and the archive with `sha256sum -c guildforce.sha256`. Extract it into an empty staging directory outside the web root.
-2. From that directory, run `node scripts/generate-runtime-env.mjs` with the host's runtime configuration. Check the Supabase and PostHog settings without printing them. Keep the environment file outside `dist/`.
-3. Keep the previous release and its hashed assets for open tabs. Switch the staged `dist/` into the active Nginx document root atomically. Keep the checked-out sources and npm manifests in sync with the deployed commit.
-4. Verify the homepage, runtime configuration, static assets and demo over HTTPS. On failure, switch back to the previous release and repeat the checks. No Nginx reload is needed for a static file change.
+The VPS checks for a successful push to the current `main` approximately every three minutes. A dispatch, PR, branch or failed run cannot publish. The artifact name binds the commit to the SHA-256 fingerprint of the static files. The VPS rebuilds the exact commit in isolation with Node 22.24.0, using the lockfile and an offline build step. Publication stops if the files differ. The timer only deploys the static site and its source mirror. It never runs SQL or publishes Supabase functions.
+
+The server retains its public runtime configuration, the previous release and the previous release's assets. An atomic directory exchange switches the site. HTTPS probes compare the homepage, login, demo, configuration and entry bundles at activation, 10 seconds and 30 seconds. A failed check restores the previous version and blocks the failed commit. Interrupted exchanges are recovered on the next timer run. A new successful commit is required to resume publication after rollback.
+
+Operators can inspect `systemctl status guildforce-delivery.timer` and `journalctl -u guildforce-delivery.service`. Use the installed controller with `check` for live verification or `rollback` to restore the previous release. Stop the timer before maintenance. The root-owned controller, worker and service files are installed separately by the operator. Repository changes cannot replace the installed automation through a deployment. Never install the controller from the live web directory.
+
+See [delivery operations](scripts/delivery/README.md) for recovery and upgrade procedures.
 
 ## Security Notes
 

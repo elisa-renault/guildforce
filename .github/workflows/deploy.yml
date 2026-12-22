@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 22.24.0
           cache: npm
 
       - run: npm ci
@@ -33,11 +33,14 @@ jobs:
         env:
           SCHEMA_TRIAD_BASE: ${{ github.event.before }}
           SCHEMA_TRIAD_HEAD: ${{ github.sha }}
-      - run: npm run verify:quick
       - run: npm run typecheck
       - run: npm run verify:full
+      # Audit the final build that is packaged below.
+      - run: npm run verify:quick
+      - run: python3 -B -m unittest discover -s scripts/delivery
 
       - name: Package the static site without runtime configuration
+        id: package
         if: github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
@@ -47,11 +50,12 @@ jobs:
           tar -tzf guildforce.tar.gz dist/index.html package-lock.json >/dev/null
           if tar -tzf guildforce.tar.gz dist/env.js 2>/dev/null; then exit 1; fi
           sha256sum guildforce.tar.gz > guildforce.sha256
+          echo "fingerprint=$(python3 -B scripts/delivery/fingerprint.py dist)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.ref == 'refs/heads/main'
         with:
-          name: guildforce-${{ github.sha }}
+          name: guildforce-${{ github.sha }}-${{ steps.package.outputs.fingerprint }}
           path: |
             guildforce.tar.gz
             guildforce.sha256

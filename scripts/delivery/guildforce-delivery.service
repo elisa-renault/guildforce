@@ -1,0 +1,9 @@
+[Unit]
+Description=Publish verified Guildforce main
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=20min
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/guildforce-delivery/controller.py

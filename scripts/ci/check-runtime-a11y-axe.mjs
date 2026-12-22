@@ -4,6 +4,8 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import AxeBuilder from '@axe-core/playwright';
 
+import { checkCoverage, openPage } from './runtime-pages.mjs';
+
 const DEFAULT_BASE_URL = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
 const DEFAULT_PUBLIC_ROUTES = ['/', '/auth'];
 const DEFAULT_PRIVATE_ROUTES = ['/guilds', '/admin', '/admin/design-system'];
@@ -94,9 +96,7 @@ const analyzeRoute = async ({
   waitMs,
 }) => {
   const url = routeUrl(baseUrl, route);
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
-  await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => undefined);
-  if (waitMs > 0) await page.waitForTimeout(waitMs);
+  await openPage(page, url, timeoutMs, waitMs);
 
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa'])
@@ -165,8 +165,10 @@ const main = async () => {
     }
     await publicContext.close();
 
-    const hasAdminAuth = await fileExists(authStatePath);
-    if (hasAdminAuth) {
+    const hasAdminAuth = !args['public-only'] && await fileExists(authStatePath);
+    if (args['public-only']) {
+      console.log('Public audit only. Private routes are outside this run.');
+    } else if (hasAdminAuth) {
       const adminContext = await browser.newContext({
         storageState: authStatePath,
         viewport: { width: 1440, height: 900 },
@@ -222,6 +224,7 @@ const main = async () => {
     );
   }
 
+  checkCoverage(publicRoutes, report.public, Boolean(args['public-only']));
   if (report.strictViolationCount > 0) {
     console.error(
       `[a11y-runtime-axe] Failed: ${report.strictViolationCount} critical/serious violation(s) detected.`,
