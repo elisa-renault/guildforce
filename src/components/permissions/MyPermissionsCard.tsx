@@ -28,6 +28,7 @@ const PERMISSION_TYPES: PermissionType[] = [
 export const MyPermissionsCard = ({ guildId, isGM }: MyPermissionsCardProps) => {
   const { t } = useLanguage();
   const { user } = useAuth();
+  const userId = user?.id;
   const [myPermissions, setMyPermissions] = useState<PermissionType[]>([]);
   const [hasVaultAccess, setHasVaultAccess] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -62,11 +63,15 @@ export const MyPermissionsCard = ({ guildId, isGM }: MyPermissionsCardProps) => 
   };
 
   useEffect(() => {
+    let active = true;
     const loadMyPermissions = async () => {
-      if (!user || !guildId) {
+      setMyPermissions([]);
+      setHasVaultAccess(false);
+      if (!userId || !guildId) {
         setLoading(false);
         return;
       }
+      setLoading(true);
 
       try {
         const [permissionChecks, vaultAccessResult] = await Promise.all([
@@ -74,7 +79,7 @@ export const MyPermissionsCard = ({ guildId, isGM }: MyPermissionsCardProps) => 
             PERMISSION_TYPES.map(async (type) => {
               const { data } = await supabase.rpc('has_guild_permission', {
                 p_guild_id: guildId,
-                p_user_id: user.id,
+                p_user_id: userId,
                 p_permission: type,
               });
               return { type, hasPermission: !!data };
@@ -82,10 +87,11 @@ export const MyPermissionsCard = ({ guildId, isGM }: MyPermissionsCardProps) => 
           ),
           supabase.rpc('has_any_guild_secret_access', {
             p_guild_id: guildId,
-            p_user_id: user.id,
+            p_user_id: userId,
           }),
         ]);
 
+        if (!active) return;
         const granted = permissionChecks
           .filter((p) => p.hasPermission)
           .map((p) => p.type);
@@ -93,15 +99,15 @@ export const MyPermissionsCard = ({ guildId, isGM }: MyPermissionsCardProps) => 
         setMyPermissions(granted);
         setHasVaultAccess(Boolean(vaultAccessResult.data));
       } catch {
-        // Permission loading error handled silently
-        setHasVaultAccess(false);
+        // Keep the empty permissions established at the start of the request.
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
     loadMyPermissions();
-  }, [user, guildId]);
+    return () => { active = false; };
+  }, [userId, guildId]);
 
   if (loading) {
     return (

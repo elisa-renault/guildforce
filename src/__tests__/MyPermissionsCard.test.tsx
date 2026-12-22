@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MyPermissionsCard } from '@/components/permissions/MyPermissionsCard';
+import { supabase } from '@/integrations/supabase/client';
 
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({
@@ -56,11 +57,17 @@ vi.mock('@/integrations/supabase/client', () => ({
 }));
 
 describe('MyPermissionsCard', () => {
+  afterEach(cleanup);
+
   it('renders resolved effective permissions after all RPC checks complete', async () => {
-    render(<MyPermissionsCard guildId="guild-1" isGM={false} />);
+    const { rerender } = render(<MyPermissionsCard guildId="guild-1" isGM={false} />);
 
     expect(await screen.findByText('Manage wishes')).toBeInTheDocument();
     expect(screen.getByText('Review and manage wishes')).toBeInTheDocument();
     expect(screen.queryByText('No delegated permissions')).not.toBeInTheDocument();
+
+    // The auth provider may supply a new object for the same account.
+    rerender(<MyPermissionsCard guildId="guild-1" isGM={false} />);
+    expect(supabase.rpc).toHaveBeenCalledTimes(9);
   });
 });
